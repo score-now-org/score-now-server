@@ -74,14 +74,10 @@ public class MatchCommentaryService {
     }
 
     public void deleteCommentary(Long matchId, String commentaryId) {
-        if (!commentaryRepository.existsVisibleCommentary(matchId, commentaryId)) {
-            throw new BusinessException(ErrorCode.MATCH_COMMENTARY_NOT_FOUND);
-        }
-
-        matchDetailRepository.clearCurrentCommentaryIfMatches(matchId, commentaryId);
         if (!commentaryRepository.deleteVisibleCommentary(matchId, commentaryId)) {
             throw new BusinessException(ErrorCode.MATCH_COMMENTARY_NOT_FOUND);
         }
+        matchDetailRepository.clearCurrentCommentaryIfMatches(matchId, commentaryId);
     }
 
     private void validateMatchExists(Long matchId) {
