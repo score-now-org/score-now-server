@@ -22,4 +22,7 @@ public class MatchAppResponse {
 
     @Schema(description = "리그별 일반 경기 목록. 상단고정 및 핫매치에 포함된 경기는 제외됩니다.")
     private List<MatchAppLeagueGroupResponse> leagueMatches;
+
+    @Schema(description = "표시 순서대로 정렬된 일반 경기 ID 배열. 각 ID에 대응하는 경기와 리그 정보는 leagueMatches에서 조회합니다.")
+    private List<Long> orderedRegularMatchIds;
 }

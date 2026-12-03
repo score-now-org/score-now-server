@@ -1,20 +1,33 @@
 package com.scorenow.scorenow_api.domain.match.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.scorenow.scorenow_api.domain.match.controller.AdminMatchCommentaryController;
+import com.scorenow.scorenow_api.domain.match.document.MatchCommentaryDocument;
 import com.scorenow.scorenow_api.domain.match.document.MatchDetailDocument;
 import com.scorenow.scorenow_api.domain.match.dto.response.AdminMatchCommentaryResponse;
+import com.scorenow.scorenow_api.domain.match.dto.response.MatchAppDetailResponse;
+import com.scorenow.scorenow_api.domain.match.dto.response.MatchAppItemResponse;
+import com.scorenow.scorenow_api.domain.match.entity.Match;
+import com.scorenow.scorenow_api.domain.match.entity.MatchStatus;
 import com.scorenow.scorenow_api.domain.match.realtime.MatchRealtimeEventPublisher;
 import com.scorenow.scorenow_api.domain.match.repository.FakeFileStorage;
 import com.scorenow.scorenow_api.domain.match.repository.FakeMatchCommentaryRepository;
 import com.scorenow.scorenow_api.domain.match.repository.FakeMatchDetailRepository;
 import com.scorenow.scorenow_api.domain.match.repository.jpa.MatchRepository;
+import com.scorenow.scorenow_api.domain.sport.model.SportCode;
+import com.scorenow.scorenow_api.domain.team.entity.Team;
 import com.scorenow.scorenow_api.global.exception.BusinessException;
 import com.scorenow.scorenow_api.global.exception.ErrorCode;
+import com.scorenow.scorenow_api.global.exception.GlobalExceptionHandler;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -22,6 +35,12 @@ import static org.assertj.core.api.Assertions.assertThatRuntimeException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @ExtendWith(MockitoExtension.class)
 class MatchCommentaryServiceTest {
@@ -102,6 +121,100 @@ class MatchCommentaryServiceTest {
         assertThatThrownBy(() -> matchCommentaryService.saveCommentary(matchId, "중계 멘트 입니다.", false, true, null))
                 .isInstanceOf(BusinessException.class)
                 .hasMessage(ErrorCode.MATCH_DETAIL_NOT_FOUND.getMessage());
+    }
+
+    @Test
+    void 같은_내용의_중계글을_고유_ID로_구분하고_이전_글만_삭제한다() throws Exception {
+        MatchDetailDocument detail = createMatchDetailDocument();
+        Long matchId = detail.getId();
+        given(matchRepository.existsById(matchId)).willReturn(true);
+        matchCommentaryService.saveCommentary(matchId, "홈팀 공격", true, true, null);
+        String olderId = detail.getCurrentCommentaryId();
+        matchCommentaryService.saveCommentary(matchId, "홈팀 공격", true, true, null);
+        String currentId = detail.getCurrentCommentaryId();
+        clearInvocations(eventPublisher);
+
+        var mvc = MockMvcBuilders.standaloneSetup(new AdminMatchCommentaryController(matchCommentaryService)).build();
+        var json = mvc.perform(get("/api/v1/admin/matches/{matchId}/commentaries", matchId)
+                        .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+        var commentaries = new ObjectMapper().readTree(json).get("data");
+        assertThat(commentaries).extracting(item -> item.get("commentaryId").asText())
+                .containsExactlyInAnyOrder(olderId, currentId)
+                .doesNotHaveDuplicates();
+
+        mvc.perform(delete("/api/v1/admin/matches/{matchId}/commentaries/{commentaryId}", matchId, olderId)
+                        .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true));
+
+        assertThat(matchCommentaryRepository.findById(olderId)).isEmpty();
+        assertThat(matchCommentaryService.getCommentariesByMatchId(matchId))
+                .extracting(AdminMatchCommentaryResponse::getCommentaryId).containsExactly(currentId);
+        assertThat(detail.getCurrentCommentaryId()).isEqualTo(currentId);
+        assertThat(detail.getCurrentCommentary()).isEqualTo("홈팀 공격");
+        assertThat(detail.isCurrentCommentaryHighlighted()).isTrue();
+        verifyNoInteractions(eventPublisher);
+    }
+
+    @Test
+    void 다른_경기와_미표시_및_미존재_중계글의_삭제는_404를_반환한다() throws Exception {
+        Long matchId = 10L;
+        var hidden = matchCommentaryRepository.save(MatchCommentaryDocument.builder()
+                .matchId(matchId).visible(false).build());
+        var otherMatch = matchCommentaryRepository.save(MatchCommentaryDocument.builder()
+                .matchId(20L).build());
+        var mvc = MockMvcBuilders.standaloneSetup(new AdminMatchCommentaryController(matchCommentaryService))
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
+
+        for (String commentaryId : List.of(hidden.getId(), otherMatch.getId(), "missing-id")) {
+            mvc.perform(delete("/api/v1/admin/matches/{matchId}/commentaries/{commentaryId}", matchId, commentaryId)
+                            .accept(MediaType.APPLICATION_JSON))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.error.code").value(ErrorCode.MATCH_COMMENTARY_NOT_FOUND.getCode()));
+        }
+
+        assertThat(matchCommentaryRepository.findById(hidden.getId())).contains(hidden);
+        assertThat(matchCommentaryRepository.findById(otherMatch.getId())).contains(otherMatch);
+        verifyNoInteractions(eventPublisher);
+    }
+
+    @Test
+    void 현재_중계글_삭제는_문서를_제거하고_앱_목록과_상세의_표시를_비운다() {
+        MatchDetailDocument storedDetail = createMatchDetailDocument();
+        Long matchId = storedDetail.getId();
+        given(matchRepository.existsById(matchId)).willReturn(true);
+        matchCommentaryService.saveCommentary(matchId, "이전 중계 멘트", true, true, null);
+        matchCommentaryService.saveCommentary(matchId, "현재 중계 멘트", true, true, null);
+        String currentId = storedDetail.getCurrentCommentaryId();
+        clearInvocations(eventPublisher);
+
+        matchCommentaryService.deleteCommentary(matchId, currentId);
+
+        assertThat(matchCommentaryRepository.findById(currentId)).isEmpty();
+        assertThat(matchCommentaryService.getCommentariesByMatchId(matchId))
+                .extracting(AdminMatchCommentaryResponse::getContent).containsExactly("이전 중계 멘트");
+        MatchDetailDocument detail = matchDetailRepository.findById(matchId).orElseThrow();
+        assertThat(detail.getCurrentCommentaryId()).isNull();
+        assertThat(detail.isCurrentCommentaryHighlighted()).isFalse();
+        Match match = Match.builder()
+                .id(matchId)
+                .homeTeam(Team.builder().kName("홈팀").build())
+                .awayTeam(Team.builder().kName("원정팀").build())
+                .startAt(LocalDateTime.of(2026, 12, 2, 19, 0))
+                .statusCode(MatchStatus.IN_PLAY)
+                .build();
+        var itemResponse = MatchAppItemResponse.from(match, SportCode.FOOTBALL, null, detail,
+                null, List.of(), List.of(), null, List.of());
+        var detailResponse = MatchAppDetailResponse.from(match, null, detail,
+                null, List.of(), List.of(), null, List.of());
+        assertThat(itemResponse.getCurrentCommentary()).isNull();
+        assertThat(itemResponse.getIsCurrentCommentaryHighlighted()).isNull();
+        assertThat(detailResponse.currentCommentary()).isNull();
+        assertThat(detailResponse.isCurrentCommentaryHighlighted()).isNull();
+        verifyNoInteractions(eventPublisher);
     }
 
     private MatchDetailDocument createMatchDetailDocument() {

@@ -110,6 +110,9 @@ public class AdminLeagueService {
                 .dataOrigin(dataOrigin)
                 .build();
 
+        if (request.getLeagueDisplayPriority() != null) {
+            league.updateLeagueDisplayPriority(request.getLeagueDisplayPriority());
+        }
         League savedLeague = leagueRepository.save(league);
 
         if (TRUE.equals(request.getExternalLinked())) {
@@ -216,6 +219,9 @@ public class AdminLeagueService {
         }
         if (request.getTeamDisplayOrder() != null) {
             league.updateTeamDisplayOrder(request.getTeamDisplayOrder());
+        }
+        if (request.getLeagueDisplayPriority() != null) {
+            league.updateLeagueDisplayPriority(request.getLeagueDisplayPriority());
         }
     }
 

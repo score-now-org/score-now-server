@@ -69,5 +69,18 @@ class ApplicationMigrationMySqlTest {
             result.next();
             assertThat(result.getInt(1)).isEqualTo(1);
         }
+        try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement();
+             ResultSet result = statement.executeQuery("SELECT COUNT(*) FROM information_schema.columns "
+                     + "WHERE table_schema = DATABASE() AND table_name = 'leagues' AND column_name = 'app_match_priority' "
+                     + "AND column_type = 'int' AND is_nullable = 'NO' AND column_default = '30'")) {
+            result.next();
+            assertThat(result.getInt(1)).isEqualTo(1);
+        }
+        try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement();
+             ResultSet result = statement.executeQuery("SELECT COUNT(*) FROM flyway_schema_history "
+                     + "WHERE version = '20261202.01' AND type = 'JDBC' AND success = 1")) {
+            result.next();
+            assertThat(result.getInt(1)).isEqualTo(1);
+        }
     }
 }

@@ -13,6 +13,8 @@ public interface MatchDetailRepository {
 
     void updateCurrentCommentary(Long matchId, String content, String commentaryId, boolean highlighted);
 
+    void clearCurrentCommentaryIfMatches(Long matchId, String commentaryId);
+
     void upsertMatchDetail(MatchDetailDocument matchDetailDocument);
 
     void createInitialMatchDetailIfAbsent(MatchDetailDocument initialDocument);

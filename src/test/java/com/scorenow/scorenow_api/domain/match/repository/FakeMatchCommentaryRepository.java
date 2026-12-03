@@ -20,7 +20,20 @@ public class FakeMatchCommentaryRepository implements MatchCommentaryRepository 
 
     @Override
     public Optional<MatchCommentaryDocument> findById(String id) {
-        return Optional.of(database.get(id));
+        return Optional.ofNullable(database.get(id));
+    }
+
+    @Override
+    public boolean existsVisibleCommentary(Long matchId, String commentaryId) {
+        return findById(commentaryId)
+                .filter(commentary -> matchId.equals(commentary.getMatchId()))
+                .filter(MatchCommentaryDocument::isVisible)
+                .isPresent();
+    }
+
+    @Override
+    public boolean deleteVisibleCommentary(Long matchId, String commentaryId) {
+        return existsVisibleCommentary(matchId, commentaryId) && database.remove(commentaryId) != null;
     }
 
     @Override

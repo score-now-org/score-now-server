@@ -7,6 +7,7 @@ import com.scorenow.scorenow_api.domain.odds.dto.response.OverseasOddsManagement
 import com.scorenow.scorenow_api.domain.odds.enums.OddsMarketType;
 import com.scorenow.scorenow_api.domain.odds.service.AdminMatchOddsService;
 import com.scorenow.scorenow_api.global.dto.ApiResponse;
+import io.swagger.v3.oas.annotations.Operation;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -47,6 +48,13 @@ public class AdminMatchOddsController {
      * 해외 수동 배당률 등록
      */
     @PostMapping("/manual-histories")
+    @Operation(
+            summary = "해외 수동 배당률 등록",
+            description = """
+                    핸디캡 기준값은 정수 또는 0.5의 배수여야 합니다.
+                    잘못된 핸디캡 기준값이 포함되면 400을 반환하며 요청에 포함된 모든 마켓의 이력을 저장하지 않습니다.
+                    """
+    )
     public ApiResponse<Void> registerOverseasManualOdds(
             @PathVariable Long matchId,
             @Valid @RequestBody ManualMatchOddsRegisterRequest request

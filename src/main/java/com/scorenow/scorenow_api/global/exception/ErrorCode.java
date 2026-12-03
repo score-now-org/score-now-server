@@ -37,6 +37,7 @@ public enum ErrorCode {
 	MATCH_DETAIL_NOT_FOUND(HttpStatus.NOT_FOUND, "MD001", "경기 중계 정보를 찾을 수 없습니다."),
 	MATCH_CLOCK_NOT_INITIALIZED(HttpStatus.CONFLICT, "MD002", "경기 시간 정보가 아직 생성되지 않았습니다."),
 	MATCH_CLOCK_NOT_RESUMABLE(HttpStatus.CONFLICT, "MD003", "현재 경기 구간에서는 타이머를 재개할 수 없습니다."),
+	MATCH_COMMENTARY_NOT_FOUND(HttpStatus.NOT_FOUND, "MD004", "삭제할 중계 멘트를 찾을 수 없습니다."),
 
 	// Match Statistics
 	MATCH_STATISTICS_NOT_SUPPORTED(HttpStatus.BAD_REQUEST, "MS001", "해당 종목은 경기 통계를 제공하지 않습니다."),

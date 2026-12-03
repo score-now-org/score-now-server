@@ -23,9 +23,18 @@ public class MatchCommentaryRepositoryImpl implements MatchCommentaryRepository 
         return mongoRepository.findById(id);
     }
 
-
     @Override
     public List<MatchCommentaryDocument> findVisibleCommentaries(Long matchId) {
         return mongoRepository.findVisibleCommentaries(matchId);
+    }
+
+    @Override
+    public boolean existsVisibleCommentary(Long matchId, String commentaryId) {
+        return mongoRepository.existsByIdAndMatchIdAndVisibleTrue(commentaryId, matchId);
+    }
+
+    @Override
+    public boolean deleteVisibleCommentary(Long matchId, String commentaryId) {
+        return mongoRepository.deleteByIdAndMatchIdAndVisibleTrue(commentaryId, matchId) > 0;
     }
 }

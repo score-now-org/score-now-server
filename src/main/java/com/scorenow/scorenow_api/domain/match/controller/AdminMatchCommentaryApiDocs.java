@@ -32,9 +32,24 @@ public interface AdminMatchCommentaryApiDocs {
             description = """
                     특정 경기에 등록된 중계 멘트 목록을 조회합니다.
                     중계글 기록 저장 ON 상태에서 작성된 중계 멘트만 조회됩니다.
-                    응답은 content, highlighted, createdAt을 포함합니다.
+                    응답은 commentaryId, content, highlighted, createdAt을 포함합니다.
                     """
     )
     ApiResponse<List<AdminMatchCommentaryResponse>> getCommentaries(
             @Parameter(description = "중계 멘트 목록을 조회할 경기 ID", required = true) Long matchId);
+
+    @Operation(
+            summary = "중계 멘트 삭제",
+            description = """
+                    해당 경기의 중계글 모음에 표시되는 중계 멘트를 삭제합니다.
+                    현재 표시 중인 글을 삭제하면 다음 앱 경기 목록·상세 조회에서 현재 멘트와 강조 여부가 null로 표시됩니다.
+                    """,
+            responses = {
+                    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "삭제 성공"),
+                    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "해당 경기의 중계글 모음에서 삭제할 멘트를 찾을 수 없음")
+            }
+    )
+    ApiResponse<Void> deleteCommentary(
+            @Parameter(description = "경기 ID", required = true) Long matchId,
+            @Parameter(description = "삭제할 중계 멘트 ID", required = true) String commentaryId);
 }

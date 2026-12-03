@@ -12,6 +12,9 @@ import java.time.LocalDateTime;
 @Schema(description = "관리자 경기 중계 멘트 응답")
 public class AdminMatchCommentaryResponse {
 
+    @Schema(description = "삭제 요청에 사용하는 중계 멘트 ID", example = "67457e0391d2265b7f3bc214")
+    private String commentaryId;
+
     @Schema(description = "중계 멘트", example = "홈팀이 공격 흐름을 잡습니다.")
     private String content;
 
@@ -23,6 +26,7 @@ public class AdminMatchCommentaryResponse {
 
     public static AdminMatchCommentaryResponse from(MatchCommentaryDocument document) {
         return AdminMatchCommentaryResponse.builder()
+                .commentaryId(document.getId())
                 .content(document.getContent())
                 .highlighted(document.isHighlighted())
                 .createdAt(document.getCreatedAt())

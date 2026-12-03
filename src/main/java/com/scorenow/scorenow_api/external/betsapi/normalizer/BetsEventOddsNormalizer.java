@@ -4,6 +4,7 @@ import com.scorenow.scorenow_api.domain.odds.entity.MatchOddsHistory;
 import com.scorenow.scorenow_api.domain.odds.enums.OddsBookmaker;
 import com.scorenow.scorenow_api.domain.odds.enums.OddsCategory;
 import com.scorenow.scorenow_api.domain.odds.enums.OddsSource;
+import com.scorenow.scorenow_api.domain.odds.value.HandicapLine;
 import com.scorenow.scorenow_api.domain.odds.value.OddsOrigin;
 import com.scorenow.scorenow_api.domain.odds.value.UnderOverLine;
 import com.scorenow.scorenow_api.domain.sport.model.SportCode;
@@ -134,7 +135,7 @@ public class BetsEventOddsNormalizer {
                 matchId,
                 response,
                 HANDICAP_MARKET_SUFFIX,
-                ignored -> true
+                this::hasSupportedHandicapLine
         );
         List<MatchOddsHistory> histories = new ArrayList<>();
 
@@ -327,6 +328,15 @@ public class BetsEventOddsNormalizer {
                     row.addTime()
             );
             return Optional.empty();
+        }
+    }
+
+    private boolean hasSupportedHandicapLine(BetsEventOddsResponse.OddsRecord row) {
+        try {
+            HandicapLine.validateOverseasLine(parseDecimal(row.handicap(), "handicap"));
+            return true;
+        } catch (RuntimeException exception) {
+            return false;
         }
     }
 

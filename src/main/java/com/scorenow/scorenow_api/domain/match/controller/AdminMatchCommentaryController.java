@@ -38,4 +38,10 @@ public class AdminMatchCommentaryController implements AdminMatchCommentaryApiDo
     public ApiResponse<List<AdminMatchCommentaryResponse>> getCommentaries(@PathVariable Long matchId) {
         return ApiResponse.success(commentaryService.getCommentariesByMatchId(matchId));
     }
+
+    @DeleteMapping("/{commentaryId}")
+    public ApiResponse<Void> deleteCommentary(@PathVariable Long matchId, @PathVariable String commentaryId) {
+        commentaryService.deleteCommentary(matchId, commentaryId);
+        return ApiResponse.success();
+    }
 }

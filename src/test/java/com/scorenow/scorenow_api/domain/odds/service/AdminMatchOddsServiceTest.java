@@ -20,11 +20,14 @@ import com.scorenow.scorenow_api.global.exception.BusinessException;
 import com.scorenow.scorenow_api.global.exception.ErrorCode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpStatus;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -97,6 +100,27 @@ class AdminMatchOddsServiceTest {
                 .isInstanceOfSatisfying(BusinessException.class, exception ->
                         assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.ODDS_INVALID_VALUE)
                 );
+
+        verify(matchOddsHistoryRepository, never()).saveAll(anyList());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void 잘못된_핸디캡이_있으면_다른_마켓이_유효해도_요청_전체를_거절한다(boolean includesWinDrawLoss) {
+        long matchId = 1L;
+        when(matchRepository.findById(matchId)).thenReturn(Optional.of(match(SportCode.FOOTBALL)));
+        var winDrawLoss = includesWinDrawLoss ? requestWithWinDrawLoss(new BigDecimal("3.20")).winDrawLoss() : null;
+        var handicap = new ManualMatchOddsRegisterRequest.Handicap(
+                new BigDecimal("1.90"), new BigDecimal("1.501"), new BigDecimal("2.10")
+        );
+        var request = new ManualMatchOddsRegisterRequest(winDrawLoss, handicap, null);
+
+        assertThatThrownBy(() -> adminMatchOddsService.registerOverseasManualOdds(matchId, request))
+                .isInstanceOfSatisfying(BusinessException.class, exception -> {
+                    assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.ODDS_INVALID_VALUE);
+                    assertThat(exception.getErrorCode().getHttpStatus()).isEqualTo(HttpStatus.BAD_REQUEST);
+                    assertThat(exception.getMessage()).contains("0.5");
+                });
 
         verify(matchOddsHistoryRepository, never()).saveAll(anyList());
     }

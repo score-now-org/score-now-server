@@ -46,6 +46,9 @@ public class AdminLeagueResponse {
     @Schema(description = "팀 표시 순서", example = "HOME_AWAY", allowableValues = {"HOME_AWAY", "AWAY_HOME"})
     private TeamDisplayOrder teamDisplayOrder;
 
+    @Schema(description = "리그 표시 우선순위. 숫자가 작을수록 먼저 표시합니다.", example = "30", minimum = "0")
+    private int leagueDisplayPriority;
+
     @Schema(description = "데이터 원천", example = "BETS", allowableValues = {"BETS", "MANUAL"})
     private DataOrigin dataOrigin;
 
@@ -90,6 +93,7 @@ public class AdminLeagueResponse {
                 .sName(league.getSName())
                 .imageUrl(league.getImageUrl())
                 .teamDisplayOrder(league.resolveTeamDisplayOrder())
+                .leagueDisplayPriority(league.getLeagueDisplayPriority())
                 .dataOrigin(league.getDataOrigin())
                 .syncEnabled(syncEnabled)
                 .build();

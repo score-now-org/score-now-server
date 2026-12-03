@@ -323,7 +323,7 @@ class MatchAppQueryServiceTest {
                 .winnerTeamId(20L)
                 .winnerTeamName("Away")
                 .build();
-        MatchStatusDisplayResponse statusDisplayResponse = statusDisplay("홈팀 패", endedDetail);
+        MatchStatusDisplayResponse statusDisplayResponse = statusDisplay("홈패", endedDetail);
 
         givenAppMatches(date, SportCode.FOOTBALL, 2L, match);
         given(matchDetailRepository.findAllById(List.of(match.getId()))).willReturn(List.of());
@@ -333,7 +333,7 @@ class MatchAppQueryServiceTest {
 
         assertThat(result).hasSize(1);
         MatchAppItemResponse response = result.get(0).getMatches().get(0);
-        assertThat(response.getStatusDisplay().getDisplayText()).isEqualTo("홈팀 패");
+        assertThat(response.getStatusDisplay().getDisplayText()).isEqualTo("홈패");
         assertThat(response.getStatusDisplay().getDetail()).isSameAs(endedDetail);
     }
 
@@ -341,7 +341,7 @@ class MatchAppQueryServiceTest {
     void 종료된_축구_경기는_상세_문서를_statusDisplay_resolver에_전달한다() {
         LocalDate date = LocalDate.of(2026, 6, 2);
         Match match = createMatch(5L, MatchStatus.ENDED, LocalDateTime.of(2026, 6, 2, 18, 0), 1, 1);
-        MatchStatusDisplayResponse statusDisplayResponse = statusDisplay("홈팀 승", EndedStatusDisplayDetailResponse.builder()
+        MatchStatusDisplayResponse statusDisplayResponse = statusDisplay("홈승", EndedStatusDisplayDetailResponse.builder()
                 .result(MatchResult.HOME_WIN.name())
                 .winnerTeamId(10L)
                 .winnerTeamName("Home")
@@ -399,7 +399,7 @@ class MatchAppQueryServiceTest {
         given(matchDetailRepository.findAllById(List.of(1L, 2L, 3L))).willReturn(List.of());
         given(matchStatusDisplayResolver.resolve(eplInPlay, null)).willReturn(statusDisplay("전반 1"));
         given(matchStatusDisplayResolver.resolve(laLigaScheduled, null)).willReturn(statusDisplay("21:00"));
-        given(matchStatusDisplayResolver.resolve(eplEnded, null)).willReturn(statusDisplay("홈팀 승"));
+        given(matchStatusDisplayResolver.resolve(eplEnded, null)).willReturn(statusDisplay("홈승"));
 
         List<MatchAppLeagueGroupResponse> result = matchAppQueryService.getMatchesWithFeatured(date, SportCode.FOOTBALL, null).getLeagueMatches();
 
@@ -414,6 +414,30 @@ class MatchAppQueryServiceTest {
         assertThat(result.get(1).getMatches()).extracting(MatchAppItemResponse::getId)
                 .containsExactly(2L);
         verify(matchOddsAppQueryService).getOverseasWinDrawLossOddsByMatchIds(Set.of(1L, 2L, 3L));
+    }
+
+    @Test
+    void 일반_경기_ID는_리그를_가로질러_상태_시간_리그_우선순위_경기_ID_순으로_정렬한다() {
+        LocalDate date = LocalDate.of(2026, 6, 2);
+        Match ended = createMatch(1L, 3L, "La Liga", MatchStatus.ENDED, date.atTime(18, 0), 2, 1);
+        Match early = createMatch(30L, 2L, "Premier League", MatchStatus.NOT_STARTED, date.atTime(19, 0), 0, 0);
+        Match highPriority = createMatch(50L, 3L, "La Liga", MatchStatus.NOT_STARTED, date.atTime(21, 0), 0, 0);
+        Match smallerId = createMatch(10L, 2L, "Premier League", MatchStatus.NOT_STARTED, date.atTime(21, 0), 0, 0);
+        Match largerId = createMatch(20L, 4L, "Serie A", MatchStatus.NOT_STARTED, date.atTime(21, 0), 0, 0);
+        Match inPlay = createMatch(60L, 2L, "Premier League", MatchStatus.IN_PLAY, date.atTime(22, 0), 1, 0);
+        ended.getLeague().updateLeagueDisplayPriority(10);
+        highPriority.getLeague().updateLeagueDisplayPriority(10);
+
+        Match[] matches = {ended, largerId, smallerId, highPriority, inPlay, early};
+        givenAppMatches(date, SportCode.FOOTBALL, null, matches);
+        givenMatchResponseData(matches);
+
+        MatchAppResponse result = matchAppQueryService.getMatchesWithFeatured(date, SportCode.FOOTBALL, null);
+
+        assertThat(result.getOrderedRegularMatchIds()).containsExactly(60L, 30L, 50L, 10L, 20L, 1L);
+        assertThat(result.getLeagueMatches()).flatExtracting(MatchAppLeagueGroupResponse::getMatches)
+                .extracting(MatchAppItemResponse::getId)
+                .containsExactlyInAnyOrderElementsOf(result.getOrderedRegularMatchIds());
     }
 
     @Test
@@ -582,6 +606,7 @@ class MatchAppQueryServiceTest {
         assertThat(result.getFeaturedMatches().getHotMatches())
                 .extracting(featured -> featured.getMatch().getId())
                 .containsExactly(12L);
+        assertThat(result.getOrderedRegularMatchIds()).isEmpty();
     }
 
     @Test
@@ -591,10 +616,11 @@ class MatchAppQueryServiceTest {
         Match pinnedFirst = createMatch(22L, MatchStatus.NOT_STARTED, LocalDateTime.of(2026, 6, 2, 20, 0), 0, 0);
         Match hotSecond = createMatch(23L, MatchStatus.NOT_STARTED, LocalDateTime.of(2026, 6, 2, 21, 0), 0, 0);
         Match hotFirst = createMatch(24L, MatchStatus.NOT_STARTED, LocalDateTime.of(2026, 6, 2, 22, 0), 0, 0);
+        Match regular = createMatch(25L, MatchStatus.NOT_STARTED, date.atTime(18, 0), 0, 0);
 
-        givenAppMatches(date, SportCode.FOOTBALL, 2L, pinnedSecond, pinnedFirst, hotSecond, hotFirst);
-        givenMatchResponseData(pinnedSecond, pinnedFirst, hotSecond, hotFirst);
-        given(featuredMatchRepository.findAllByDisplayDateAndMatchIds(date, Set.of(21L, 22L, 23L, 24L)))
+        givenAppMatches(date, SportCode.FOOTBALL, 2L, pinnedSecond, pinnedFirst, hotSecond, hotFirst, regular);
+        givenMatchResponseData(pinnedSecond, pinnedFirst, hotSecond, hotFirst, regular);
+        given(featuredMatchRepository.findAllByDisplayDateAndMatchIds(date, Set.of(21L, 22L, 23L, 24L, 25L)))
                 .willReturn(List.of(
                         featuredMatch(24L, date, FeaturedMatchType.HOT_MATCH, 1),
                         featuredMatch(23L, date, FeaturedMatchType.HOT_MATCH, 2),
@@ -610,6 +636,7 @@ class MatchAppQueryServiceTest {
         assertThat(result.getFeaturedMatches().getHotMatches())
                 .extracting(featured -> featured.getMatch().getId())
                 .containsExactly(24L, 23L);
+        assertThat(result.getOrderedRegularMatchIds()).containsExactly(25L);
     }
 
     @Test
@@ -670,15 +697,18 @@ class MatchAppQueryServiceTest {
         LocalDate date = LocalDate.of(2026, 6, 2);
         Match filteredMatch = createMatch(41L, 2L, "Premier League", MatchStatus.NOT_STARTED,
                 LocalDateTime.of(2026, 6, 2, 20, 0), 0, 0);
+        Match regular = createMatch(42L, 2L, "Premier League", MatchStatus.NOT_STARTED,
+                date.atTime(19, 0), 0, 0);
 
-        givenAppMatches(date, SportCode.FOOTBALL, 2L, filteredMatch);
-        givenMatchResponseData(filteredMatch);
-        given(featuredMatchRepository.findAllByDisplayDateAndMatchIds(date, Set.of(41L)))
+        givenAppMatches(date, SportCode.FOOTBALL, 2L, filteredMatch, regular);
+        givenMatchResponseData(filteredMatch, regular);
+        given(featuredMatchRepository.findAllByDisplayDateAndMatchIds(date, Set.of(41L, 42L)))
                 .willReturn(List.of(featuredMatch(41L, date, FeaturedMatchType.HOT_MATCH, 1)));
 
         MatchAppResponse result = matchAppQueryService.getMatchesWithFeatured(date, SportCode.FOOTBALL, 2L);
 
-        verify(featuredMatchRepository).findAllByDisplayDateAndMatchIds(date, Set.of(41L));
+        verify(featuredMatchRepository).findAllByDisplayDateAndMatchIds(date, Set.of(41L, 42L));
+        assertThat(result.getOrderedRegularMatchIds()).containsExactly(42L);
         assertThat(result.getFeaturedMatches().getPinnedMatches()).isEmpty();
         assertThat(result.getFeaturedMatches().getHotMatches())
                 .extracting(featured -> featured.getMatch().getId())
@@ -705,6 +735,7 @@ class MatchAppQueryServiceTest {
         assertThat(result.getLeagueMatches()).isEmpty();
         assertThat(result.getFeaturedMatches().getPinnedMatches()).isEmpty();
         assertThat(result.getFeaturedMatches().getHotMatches()).isEmpty();
+        assertThat(result.getOrderedRegularMatchIds()).isEmpty();
     }
 
     private void givenAppMatches(LocalDate date, SportCode sportCode, Long leagueId, Match... matches) {

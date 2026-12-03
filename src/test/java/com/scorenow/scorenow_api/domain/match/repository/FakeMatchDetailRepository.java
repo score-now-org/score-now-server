@@ -44,6 +44,13 @@ public class FakeMatchDetailRepository implements MatchDetailRepository {
     }
 
     @Override
+    public void clearCurrentCommentaryIfMatches(Long matchId, String commentaryId) {
+        findById(matchId)
+                .filter(detail -> commentaryId.equals(detail.getCurrentCommentaryId()))
+                .ifPresent(detail -> detail.updateCurrentCommentary(null, null, false));
+    }
+
+    @Override
     public void upsertMatchDetail(MatchDetailDocument matchDetailDocument) {
         Long id = matchDetailDocument.getId();
         MatchDetailDocument saved = database.get(id);
