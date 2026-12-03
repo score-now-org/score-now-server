@@ -1,5 +1,6 @@
 package com.scorenow.scorenow_api.domain.league.service;
 
+import com.scorenow.scorenow_api.domain.league.controller.AdminLeagueController;
 import com.scorenow.scorenow_api.domain.league.dto.request.AdminLeagueCreateRequest;
 import com.scorenow.scorenow_api.domain.league.dto.request.AdminLeagueUpdateRequest;
 import com.scorenow.scorenow_api.domain.league.dto.request.LeagueApiLeagueIdUpdateRequest;
@@ -15,18 +16,27 @@ import com.scorenow.scorenow_api.domain.sport.entity.Sport;
 import com.scorenow.scorenow_api.domain.sport.repository.SportRepository;
 import com.scorenow.scorenow_api.global.exception.BusinessException;
 import com.scorenow.scorenow_api.global.exception.ErrorCode;
+import com.scorenow.scorenow_api.global.exception.GlobalExceptionHandler;
 import com.scorenow.scorenow_api.global.infra.storage.FileStorage;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Optional;
 
@@ -38,10 +48,18 @@ import static java.lang.Boolean.TRUE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @ExtendWith(MockitoExtension.class)
 class AdminLeagueServiceTest {
@@ -100,8 +118,120 @@ class AdminLeagueServiceTest {
         assertThat(savedLeague.getDataOrigin()).isEqualTo(MANUAL);
         assertThat(savedLeague.getSportName()).isEqualTo("soccer");
         assertThat(savedLeague.getTeamDisplayOrder()).isEqualTo(HOME_AWAY);
+        assertThat(savedLeague.getLeagueDisplayPriority()).isEqualTo(30);
         assertThat(savedLeague.getSyncEnabled()).isNull();
         then(leagueExternalMappingRepository).should(never()).save(any());
+    }
+
+    @ParameterizedTest
+    @CsvSource({", 30", "0, 0", "15, 15", "10.9, 10", "-0.9, 0"})
+    void 관리자_리그_등록에서_정수로_변환한_우선순위나_기본값을_저장한다(
+            String priority, int storedPriority) throws Exception {
+        givenSportExists();
+        givenLeagueSaveReturnsArgument();
+        String priorityProperty = priority == null ? "" : ",\"leagueDisplayPriority\":" + priority;
+        String request = """
+                {"sportId":1,"eName":"League","sName":"L","externalLinked":false%s}
+                """.formatted(priorityProperty);
+        MockMvc mvc = leagueMvc();
+
+        mvc.perform(post("/api/v1/admin/leagues")
+                        .contentType(MediaType.APPLICATION_JSON).accept(MediaType.APPLICATION_JSON).content(request))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.leagueDisplayPriority").value(storedPriority));
+        mvc.perform(multipart("/api/v1/admin/leagues").file(leagueRequestPart(request))
+                        .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.leagueDisplayPriority").value(storedPriority));
+
+        then(leagueRepository).should(times(2))
+                .save(argThat(league -> league.getLeagueDisplayPriority() == storedPriority));
+    }
+
+    @Test
+    void 리그_목록과_상세에_우선순위가_표시되고_수정에서_생략하면_기존_값을_유지한다() throws Exception {
+        Long leagueId = 1L;
+        League league = League.builder().id(leagueId).dataOrigin(MANUAL).leagueDisplayPriority(10).build();
+        given(leagueRepository.findById(leagueId)).willReturn(Optional.of(league));
+        given(leagueRepository.findByIdWithSport(leagueId)).willReturn(Optional.of(league));
+        given(leagueRepository.searchLeagues(null, null)).willReturn(List.of(league));
+        MockMvc mvc = leagueMvc();
+
+        mvc.perform(put("/api/v1/admin/leagues/{leagueId}", leagueId)
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"kName":"새 리그명"}
+                                """))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/v1/admin/leagues/{leagueId}", leagueId).accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.kName").value("새 리그명"))
+                .andExpect(jsonPath("$.data.leagueDisplayPriority").value(10));
+
+        mvc.perform(multipart(HttpMethod.PUT, "/api/v1/admin/leagues/{leagueId}", leagueId)
+                        .file(leagueRequestPart("""
+                                {"leagueDisplayPriority":0}
+                                """)))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/v1/admin/leagues").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].leagueDisplayPriority").value(0));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"10.9, 10", "-0.9, 0"})
+    void 관리자_리그_수정에서_소수부를_버린_우선순위를_저장한다(String priority, int storedPriority) throws Exception {
+        League jsonLeague = League.builder().id(1L).build();
+        League multipartLeague = League.builder().id(2L).build();
+        given(leagueRepository.findById(jsonLeague.getId())).willReturn(Optional.of(jsonLeague));
+        given(leagueRepository.findById(multipartLeague.getId())).willReturn(Optional.of(multipartLeague));
+        String request = """
+                {"leagueDisplayPriority":%s}
+                """.formatted(priority);
+        MockMvc mvc = leagueMvc();
+
+        mvc.perform(put("/api/v1/admin/leagues/{leagueId}", jsonLeague.getId())
+                        .contentType(MediaType.APPLICATION_JSON).content(request))
+                .andExpect(status().isOk());
+        mvc.perform(multipart(HttpMethod.PUT, "/api/v1/admin/leagues/{leagueId}", multipartLeague.getId())
+                        .file(leagueRequestPart(request)))
+                .andExpect(status().isOk());
+
+        assertThat(jsonLeague.getLeagueDisplayPriority()).isEqualTo(storedPriority);
+        assertThat(multipartLeague.getLeagueDisplayPriority()).isEqualTo(storedPriority);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"-1", "-1.9", "2147483648"})
+    void 리그_등록과_수정에서_잘못된_우선순위를_거절한다(String priority) throws Exception {
+        MockMvc mvc = leagueMvc();
+        String create = """
+                {"sportId":1,"eName":"League","sName":"L","externalLinked":false,"leagueDisplayPriority":%s}
+                """.formatted(priority);
+        String update = """
+                {"leagueDisplayPriority":%s}
+                """.formatted(priority);
+
+        mvc.perform(post("/api/v1/admin/leagues").contentType(MediaType.APPLICATION_JSON).content(create))
+                .andExpect(status().isBadRequest());
+        mvc.perform(put("/api/v1/admin/leagues/1").contentType(MediaType.APPLICATION_JSON).content(update))
+                .andExpect(status().isBadRequest());
+        mvc.perform(multipart("/api/v1/admin/leagues").file(leagueRequestPart(create)))
+                .andExpect(status().isBadRequest());
+        mvc.perform(multipart(HttpMethod.PUT, "/api/v1/admin/leagues/1").file(leagueRequestPart(update)))
+                .andExpect(status().isBadRequest());
+
+        then(leagueRepository).shouldHaveNoInteractions();
+    }
+
+    private MockMvc leagueMvc() {
+        return MockMvcBuilders.standaloneSetup(new AdminLeagueController(adminLeagueService))
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
+    }
+
+    private MockMultipartFile leagueRequestPart(String content) {
+        return new MockMultipartFile("request", "request.json", MediaType.APPLICATION_JSON_VALUE,
+                content.getBytes(StandardCharsets.UTF_8));
     }
 
     @Test

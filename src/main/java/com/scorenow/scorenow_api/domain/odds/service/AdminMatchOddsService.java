@@ -14,6 +14,7 @@ import com.scorenow.scorenow_api.domain.odds.enums.OddsRegistrationType;
 import com.scorenow.scorenow_api.domain.odds.enums.OddsStatus;
 import com.scorenow.scorenow_api.domain.odds.repository.MatchOddsDisplayPolicyRepository;
 import com.scorenow.scorenow_api.domain.odds.repository.MatchOddsHistoryRepository;
+import com.scorenow.scorenow_api.domain.odds.value.HandicapLine;
 import com.scorenow.scorenow_api.domain.odds.value.OddsOrigin;
 import com.scorenow.scorenow_api.domain.sport.entity.Sport;
 import com.scorenow.scorenow_api.domain.sport.model.SportCode;
@@ -84,6 +85,9 @@ public class AdminMatchOddsService {
 
         // 수동 배당률 등록 시, 모든 마켓타입이 비어있는 경우 정상 처리됨을 방지하기 위한 검증 로직
         validateAtLeastOneMarket(request);
+        if (request.handicap() != null) {
+            HandicapLine.validateOverseasLine(request.handicap().handicapLine());
+        }
         validateWinDrawLossBySport(match, request.winDrawLoss());
 
         List<MatchOddsHistory> histories = new ArrayList<>();

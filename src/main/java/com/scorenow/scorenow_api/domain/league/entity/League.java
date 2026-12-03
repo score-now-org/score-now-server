@@ -11,6 +11,7 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.ColumnDefault;
 import org.springframework.util.StringUtils;
 
 @Entity
@@ -24,6 +25,8 @@ import org.springframework.util.StringUtils;
 @AllArgsConstructor(access = AccessLevel.PRIVATE)
 @Builder
 public class League extends BaseEntity {
+    public static final int DEFAULT_LEAGUE_DISPLAY_PRIORITY = 30;
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -43,6 +46,11 @@ public class League extends BaseEntity {
     private String cc;
 
     private String imageUrl;
+
+    @Builder.Default
+    @Column(name = "app_match_priority", nullable = false)
+    @ColumnDefault("" + DEFAULT_LEAGUE_DISPLAY_PRIORITY)
+    private int leagueDisplayPriority = DEFAULT_LEAGUE_DISPLAY_PRIORITY;
 
     @Builder.Default
     @Enumerated(EnumType.STRING)
@@ -85,6 +93,10 @@ public class League extends BaseEntity {
 
     public void updateTeamDisplayOrder(TeamDisplayOrder teamDisplayOrder) {
         this.teamDisplayOrder = teamDisplayOrder != null ? teamDisplayOrder : TeamDisplayOrder.HOME_AWAY;
+    }
+
+    public void updateLeagueDisplayPriority(int leagueDisplayPriority) {
+        this.leagueDisplayPriority = leagueDisplayPriority;
     }
 
     public void updateDataOrigin(DataOrigin dataOrigin) {

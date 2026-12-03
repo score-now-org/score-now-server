@@ -6,6 +6,7 @@ import com.scorenow.scorenow_api.domain.common.enums.TeamDisplayOrder;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.PositiveOrZero;
 import lombok.*;
 
 @Schema(description = "관리자 리그 생성 요청")
@@ -35,6 +36,11 @@ public class AdminLeagueCreateRequest {
 
     @Schema(description = "팀 표시 순서", example = "HOME_AWAY", allowableValues = {"HOME_AWAY", "AWAY_HOME"})
     private TeamDisplayOrder teamDisplayOrder;
+
+    @PositiveOrZero(message = "리그 표시 우선순위는 0 이상이어야 합니다.")
+    @Schema(description = "리그 표시 우선순위. 숫자가 작을수록 먼저 표시합니다. 소수부를 버린 뒤 0 이상인 값을 저장하며, 생략하면 30을 적용합니다.",
+            example = "10", defaultValue = "30", minimum = "0")
+    private Integer leagueDisplayPriority;
 
     @NotNull(message = "외부 연동 여부는 필수입니다.")
     @Schema(description = "외부 API 연동 여부. false이면 내부 전용 리그로 등록합니다.", example = "true", requiredMode = Schema.RequiredMode.REQUIRED)

@@ -49,6 +49,19 @@ public class MatchDetailRepositoryImpl implements MatchDetailRepository {
     }
 
     @Override
+    public void clearCurrentCommentaryIfMatches(Long matchId, String commentaryId) {
+        Query query = new Query(Criteria.where("_id").is(matchId)
+                .and("currentCommentaryId").is(commentaryId));
+        Update update = new Update()
+                .unset("currentCommentary")
+                .unset("currentCommentaryId")
+                .set("currentCommentaryHighlighted", false)
+                .set("updated_at", LocalDateTime.now());
+
+        mongoTemplate.updateFirst(query, update, MatchDetailDocument.class);
+    }
+
+    @Override
     public void upsertMatchDetail(MatchDetailDocument matchDetailDocument) {
         Query query = new Query(Criteria.where("_id").is(matchDetailDocument.getId()));
         LocalDateTime now = LocalDateTime.now();

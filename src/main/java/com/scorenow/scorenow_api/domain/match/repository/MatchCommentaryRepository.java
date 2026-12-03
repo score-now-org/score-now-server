@@ -11,4 +11,8 @@ public interface MatchCommentaryRepository {
     Optional<MatchCommentaryDocument> findById(String id);
 
     List<MatchCommentaryDocument> findVisibleCommentaries(Long matchId);
+
+    boolean existsVisibleCommentary(Long matchId, String commentaryId);
+
+    boolean deleteVisibleCommentary(Long matchId, String commentaryId);
 }

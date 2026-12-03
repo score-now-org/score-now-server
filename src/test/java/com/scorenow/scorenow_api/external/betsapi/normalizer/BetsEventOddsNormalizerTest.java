@@ -189,6 +189,33 @@ class BetsEventOddsNormalizerTest {
     }
 
     @Test
+    void 핸디캡은_원본_기준값이_정확히_0점5의_배수인_이력만_변환한다() {
+        BetsEventOddsResponse response = response(1, Map.of(
+                "1_1", List.of(winDrawLossRow("1", "1.80", "3.10", "2.00", "500", null)),
+                "1_2", List.of(
+                        handicapRow("2", "1.90", "0", "1.90", "500", null),
+                        handicapRow("3", "1.90", "-2", "1.90", "500", null),
+                        handicapRow("4", "1.90", "-0.50", "1.90", "500", null),
+                        handicapRow("5", "1.90", "1.500", "1.90", "500", null),
+                        handicapRow("6", "1.90", "0.25", "1.90", "500", null),
+                        handicapRow("7", "1.90", "0.75", "1.90", "500", null),
+                        handicapRow("8", "1.90", "-1.25", "1.90", "500", null),
+                        handicapRow("9", "1.90", "1.501", "1.90", "500", null)
+                ),
+                "1_3", List.of(underOverRow("10", "1.90", "2.25", "1.90", "500", null))
+        ));
+
+        List<MatchOddsHistory> histories = normalizer.normalize(40L, SportCode.FOOTBALL, response);
+
+        assertThat(histories).extracting(MatchOddsHistory::getApiOddsId)
+                .containsExactly("1", "2", "3", "4", "5", "10");
+        assertThat(histories).filteredOn(history -> history.getMarketType() == OddsMarketType.HANDICAP)
+                .extracting(history -> history.getHandicapLine().value())
+                .containsExactly(new BigDecimal("0.00"), new BigDecimal("-2.00"),
+                        new BigDecimal("-0.50"), new BigDecimal("1.50"));
+    }
+
+    @Test
     void 언더오버는_정수와_라이브_row를_제외한_가장_최신_row를_선택한다() {
         BetsEventOddsResponse response = response(
                 1,

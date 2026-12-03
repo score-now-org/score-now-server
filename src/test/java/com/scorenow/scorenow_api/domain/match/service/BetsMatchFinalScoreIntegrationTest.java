@@ -13,6 +13,7 @@ import com.scorenow.scorenow_api.domain.match.dto.response.MatchAppItemResponse;
 import com.scorenow.scorenow_api.domain.match.dto.response.statusdisplay.EndedStatusDisplayDetailResponse;
 import com.scorenow.scorenow_api.domain.match.dto.sync.MatchDetailSyncSnapshot;
 import com.scorenow.scorenow_api.domain.match.entity.Match;
+import com.scorenow.scorenow_api.domain.match.entity.MatchResult;
 import com.scorenow.scorenow_api.domain.match.entity.MatchStatus;
 import com.scorenow.scorenow_api.domain.match.realtime.MatchRealtimeEventPublisher;
 import com.scorenow.scorenow_api.domain.match.repository.MatchDetailRepository;
@@ -106,7 +107,7 @@ class BetsMatchFinalScoreIntegrationTest {
             assertAppScore(match, viewHomeScore, 1);
             verify(eventPublisher).publishScoreChanged(matchId, viewHomeScore, 1);
             verify(eventPublisher).publishMatchStatusChanged(
-                    matchId, MatchStatus.ENDED, viewHomeScore == 1 ? "무승부" : "홈팀 승");
+                    matchId, MatchStatus.ENDED, viewHomeScore == 1 ? "무승부" : "홈승");
             verifyNoMoreInteractions(eventPublisher);
             clearInvocations(eventPublisher);
         }
@@ -128,6 +129,39 @@ class BetsMatchFinalScoreIntegrationTest {
         verifyNoMoreInteractions(eventPublisher);
     }
 
+    @ParameterizedTest
+    @CsvSource({"3, HOME_WIN, 홈승", "0, AWAY_WIN, 홈패", "1, DRAW, 무승부"})
+    void 앱_경기_목록과_상세_및_상태_변경_이벤트에_종료_문구를_사용한다(
+            int homeScore, MatchResult expectedResult, String displayText) {
+        Match match = insertMatch(MatchStatus.IN_PLAY);
+        givenFootballDetail(match.getId(), null);
+        MatchDetailSyncSnapshot closingView = new MatchDetailSyncSnapshot(
+                DataOrigin.BETS, SportCode.FOOTBALL, match.getId(), "1", null, null,
+                homeScore, 1, MatchStatus.ENDED, null, FootballDetail.empty());
+
+        matchDetailService.updateInplayMatchDetail(closingView);
+
+        var statusDisplay = assertAppScore(match, homeScore, 1).statusDisplay();
+        assertThat(statusDisplay.getDisplayText()).isEqualTo(displayText);
+        var detail = (EndedStatusDisplayDetailResponse) statusDisplay.getDetail();
+        assertThat(detail.getResult()).isEqualTo(expectedResult.name());
+        switch (expectedResult) {
+            case HOME_WIN -> {
+                assertThat(detail.getWinnerTeamId()).isEqualTo(match.getHomeId());
+                assertThat(detail.getWinnerTeamName()).isEqualTo("홈팀");
+            }
+            case AWAY_WIN -> {
+                assertThat(detail.getWinnerTeamId()).isEqualTo(match.getAwayId());
+                assertThat(detail.getWinnerTeamName()).isEqualTo("원정팀");
+            }
+            default -> {
+                assertThat(detail.getWinnerTeamId()).isNull();
+                assertThat(detail.getWinnerTeamName()).isNull();
+            }
+        }
+        verify(eventPublisher).publishMatchStatusChanged(match.getId(), MatchStatus.ENDED, displayText);
+    }
+
     @Test
     void Ended로_총점을_보정해도_저장된_승부차기로_승리팀을_표시한다() {
         Match match = insertMatch(MatchStatus.ENDED);
@@ -137,6 +171,7 @@ class BetsMatchFinalScoreIntegrationTest {
         assertThat(endedProcessor.process(leagueTarget(match), endedEvent(match, "2-2"))).isTrue();
 
         MatchAppDetailResponse response = assertAppScore(match, 2, 2);
+        assertThat(response.statusDisplay().getDisplayText()).isEqualTo("홈승");
         EndedStatusDisplayDetailResponse result = (EndedStatusDisplayDetailResponse) response.statusDisplay().getDetail();
         assertThat(result.getResult()).isEqualTo("HOME_WIN");
         assertThat(result.getWinnerTeamId()).isEqualTo(match.getHomeId());
@@ -211,6 +246,7 @@ class BetsMatchFinalScoreIntegrationTest {
         assertThat(item.getStatusCode()).isEqualTo("ENDED");
         assertThat(item.getHomeScore()).isEqualTo(home);
         assertThat(item.getAwayScore()).isEqualTo(away);
+        assertThat(item.getStatusDisplay()).usingRecursiveComparison().isEqualTo(detail.statusDisplay());
         return detail;
     }
 

@@ -6,8 +6,8 @@ import lombok.RequiredArgsConstructor;
 @Getter
 @RequiredArgsConstructor
 public enum MatchResult {
-    HOME_WIN("홈팀 승"),
-    AWAY_WIN("홈팀 패"),
+    HOME_WIN("홈승"),
+    AWAY_WIN("홈패"),
     DRAW("무승부"),
     UNKNOWN("");
 

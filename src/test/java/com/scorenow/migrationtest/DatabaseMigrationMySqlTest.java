@@ -38,6 +38,7 @@ import org.springframework.jdbc.datasource.LazyConnectionDataSourceProxy;
 import com.scorenow.scorenow_api.global.config.DatabaseMigrationConfiguration;
 import com.scorenow.scorenow_api.global.config.DatabaseMigrationConfiguration.MigrationBootstrap;
 import com.scorenow.scorenow_api.global.config.AdminFeatureMigrations;
+import com.scorenow.scorenow_api.global.config.LeagueMigrations;
 import com.zaxxer.hikari.HikariDataSource;
 
 import db.migration.SchemaMigration;
@@ -89,6 +90,22 @@ class DatabaseMigrationMySqlTest {
         }
         assertThat(scalar("SELECT COUNT(*) FROM users WHERE id = 42")).isEqualTo(1);
         assertThat(scalar("SELECT COUNT(*) FROM flyway_schema_history WHERE success = 1 AND type = 'SQL'")).isEqualTo(1);
+    }
+
+    @Test
+    void 기존_리그의_앱_경기_우선순위에_기본값을_적용한다() throws Exception {
+        createCoreTables();
+        execute("CREATE TABLE leagues (id BIGINT PRIMARY KEY, e_name VARCHAR(255))");
+        execute("INSERT INTO leagues (id, e_name) VALUES (42, 'existing league')");
+
+        run(flyway(new LeagueMigrations.V20261202_01__AppMatchPriority()));
+
+        assertThat(scalar("SELECT app_match_priority FROM leagues WHERE id = 42 AND e_name = 'existing league'"))
+                .isEqualTo(30);
+        assertThat(scalar("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() "
+                + "AND table_name = 'leagues' AND column_name = 'app_match_priority' "
+                + "AND column_type = 'int' AND is_nullable = 'NO' AND column_default = '30'"))
+                .isEqualTo(1);
     }
 
     @Test

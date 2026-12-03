@@ -27,7 +27,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.*;
 import java.util.function.Function;
@@ -41,6 +40,12 @@ import static java.util.stream.Collectors.toMap;
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class MatchAppQueryService {
+
+    private static final Comparator<Match> REGULAR_MATCH_ORDER = Comparator
+            .comparingInt((Match match) -> MatchAppStatusGroup.from(match.getStatusCode()).getPriority())
+            .thenComparing(Match::getStartAt)
+            .thenComparingInt(match -> match.getLeague() != null ? match.getLeague().getLeagueDisplayPriority() : League.DEFAULT_LEAGUE_DISPLAY_PRIORITY)
+            .thenComparing(Match::getId);
 
     private final MatchStatusDisplayResolver matchStatusDisplayResolver;
     private final MatchAppSportResponseMapperRegistry matchAppSportResponseMapperRegistry;
@@ -98,15 +103,28 @@ public class MatchAppQueryService {
     public MatchAppResponse getMatchesWithFeatured(LocalDate date, SportCode sportCode, Long leagueId) {
 
         LocalDate targetDate = resolveDate(date);
+        List<Match> matches = findMatches(targetDate, sportCode, leagueId);
+        Set<Long> matchIds = matches.stream().map(Match::getId).collect(Collectors.toSet());
+        List<FeaturedMatch> featuredMatches = matchIds.isEmpty()
+                ? List.of()
+                : featuredMatchRepository.findAllByDisplayDateAndMatchIds(targetDate, matchIds).stream()
+                        .filter(featured -> matchIds.contains(featured.getMatchId()))
+                        .toList();
+        Set<Long> featuredMatchIds = featuredMatches.stream()
+                .map(FeaturedMatch::getMatchId)
+                .collect(Collectors.toSet());
+        List<Long> orderedRegularMatchIds = matches.stream()
+                .filter(match -> !featuredMatchIds.contains(match.getId()))
+                .sorted(REGULAR_MATCH_ORDER)
+                .map(Match::getId)
+                .toList();
 
-        List<MatchAppLeagueGroupResponse> leagueGroupResponses = getMatches(targetDate, sportCode, leagueId);
+        List<MatchAppLeagueGroupResponse> leagueGroupResponses = groupMatchesByLeague(targetDate, matches);
 
         // Map<matchId, MatchAppLeagueGroupResponse> 생성 : matchId 로 해당 경기가 속한 리그 정보를 쉽게 찾기 위해
         Map<Long, MatchAppLeagueGroupResponse> leagueGroupByMatchId = new HashMap<>();
         for (MatchAppLeagueGroupResponse leagueGroupResponse : leagueGroupResponses) {
-            List<MatchAppItemResponse> matches = leagueGroupResponse.getMatches();
-
-            matches.forEach(match -> {
+            leagueGroupResponse.getMatches().forEach(match -> {
                 Long matchId = match.getId();
                 leagueGroupByMatchId.put(matchId, leagueGroupResponse);
             });
@@ -120,21 +138,11 @@ public class MatchAppQueryService {
                         Function.identity()
                 ));
 
-        // 상단고정/핫매치 추출 (기존 조회한 Match 기반으로)
-        Set<Long> matchIds = matchItemByMatchId.keySet();
-        List<FeaturedMatch> featuredMatches = matchIds.isEmpty()
-                ? List.of()
-                : featuredMatchRepository.findAllByDisplayDateAndMatchIds(targetDate, matchIds);
-
         List<MatchAppFeaturedItemResponse> pinnedMatches = new ArrayList<>();
         List<MatchAppFeaturedItemResponse> hotMatches = new ArrayList<>();
 
         for (FeaturedMatch featuredMatch : featuredMatches) {
             Long matchId = featuredMatch.getMatchId();
-
-            if (!matchItemByMatchId.containsKey(matchId)) {
-                continue;
-            }
 
             MatchAppItemResponse matchItem = matchItemByMatchId.get(matchId);
             MatchAppLeagueGroupResponse leagueGroup = leagueGroupByMatchId.get(matchId);
@@ -153,12 +161,6 @@ public class MatchAppQueryService {
             }
         }
 
-        // 상단고정,핫매치 경기 ID 추출
-        Set<Long> featuredMatchIds = featuredMatches.stream()
-                .map(FeaturedMatch::getMatchId)
-                .filter(matchItemByMatchId::containsKey)
-                .collect(Collectors.toSet());
-
         // 기존 경기 응답에서 상단고정,핫매치 경기 제외
         List<MatchAppLeagueGroupResponse> regularLeagueGroupResponses =
                 excludeFeaturedMatches(leagueGroupResponses, featuredMatchIds);
@@ -173,6 +175,7 @@ public class MatchAppQueryService {
                 .date(targetDate)
                 .featuredMatches(featuredSectionResponse)
                 .leagueMatches(regularLeagueGroupResponses)
+                .orderedRegularMatchIds(orderedRegularMatchIds)
                 .build();
     }
 
@@ -205,15 +208,10 @@ public class MatchAppQueryService {
     /**
      * 앱 경기 목록 조회
      */
-    private List<MatchAppLeagueGroupResponse> getMatches(LocalDate date, SportCode sportCode, Long leagueId) {
-        LocalDate targetDate = resolveDate(date);
-        LocalDateTime startAt = targetDate.atStartOfDay();
-        LocalDateTime endAt = targetDate.plusDays(1).atStartOfDay();
-
-        // 경기 목록을 조회
+    private List<Match> findMatches(LocalDate date, SportCode sportCode, Long leagueId) {
         List<Match> matches = matchRepository.findAppMatches(
-                startAt,
-                endAt,
+                date.atStartOfDay(),
+                date.plusDays(1).atStartOfDay(),
                 sportCode,
                 leagueId,
                 MatchAppStatusGroup.allStatuses(),
@@ -221,9 +219,14 @@ public class MatchAppQueryService {
                 MatchAppStatusGroup.SCHEDULED.getStatuses(),
                 MatchAppStatusGroup.ENDED.getStatuses()
         );
-
         if (matches.isEmpty()) {
             log.info("🟠해당 날짜 {} 에 대하여 조회되는 경기가 없습니다. sportCode={}, leagueId={}", date, sportCode, leagueId);
+        }
+        return matches;
+    }
+
+    private List<MatchAppLeagueGroupResponse> groupMatchesByLeague(LocalDate targetDate, List<Match> matches) {
+        if (matches.isEmpty()) {
             return List.of();
         }
 
