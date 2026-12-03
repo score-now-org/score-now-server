@@ -44,7 +44,7 @@ public class MatchAppQueryService {
     private static final Comparator<Match> REGULAR_MATCH_ORDER = Comparator
             .comparingInt((Match match) -> MatchAppStatusGroup.from(match.getStatusCode()).getPriority())
             .thenComparing(Match::getStartAt)
-            .thenComparingInt(match -> match.getLeague().getLeagueDisplayPriority())
+            .thenComparingInt(match -> match.getLeague() != null ? match.getLeague().getLeagueDisplayPriority() : League.DEFAULT_LEAGUE_DISPLAY_PRIORITY)
             .thenComparing(Match::getId);
 
     private final MatchStatusDisplayResolver matchStatusDisplayResolver;
