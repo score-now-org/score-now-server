@@ -16,6 +16,7 @@ import com.scorenow.scorenow_api.domain.match.entity.Match;
 import com.scorenow.scorenow_api.domain.match.entity.MatchResult;
 import com.scorenow.scorenow_api.domain.match.entity.MatchStatus;
 import com.scorenow.scorenow_api.domain.match.realtime.MatchRealtimeEventPublisher;
+import com.scorenow.scorenow_api.domain.match.repository.MatchCommentaryRepository;
 import com.scorenow.scorenow_api.domain.match.repository.MatchDetailRepository;
 import com.scorenow.scorenow_api.domain.match.service.appresponse.MatchAppSportResponseMapperRegistry;
 import com.scorenow.scorenow_api.domain.match.service.sportdetail.processor.SportDetailEventProcessorRegistry;
@@ -80,6 +81,7 @@ class BetsMatchFinalScoreIntegrationTest {
     @Autowired private EntityManager entityManager;
 
     @MockBean private MatchDetailRepository detailRepository;
+    @MockBean private MatchCommentaryRepository commentaryRepository;
     @MockBean private MatchRealtimeEventPublisher eventPublisher;
     @MockBean private SportDetailEventProcessorRegistry sportEventProcessors;
     @MockBean private TeamExternalLookupService teamExternalLookupService;

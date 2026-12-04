@@ -12,6 +12,7 @@ import com.scorenow.scorenow_api.domain.sport.model.SportCode;
 import com.scorenow.scorenow_api.domain.stadium.entity.Stadium;
 import com.scorenow.scorenow_api.domain.stadium.entity.TemporaryStadium;
 import com.scorenow.scorenow_api.domain.team.entity.Team;
+import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -31,6 +32,9 @@ public record MatchAppDetailResponse(
         String statusCode,
         String statusName,
         String currentCommentary,
+        @JsonInclude(JsonInclude.Include.ALWAYS)
+        @Schema(description = "현재 중계 멘트의 이미지 URL. 이미지가 없으면 null입니다.", nullable = true)
+        String currentCommentaryImageUrl,
         Boolean isCurrentCommentaryHighlighted,
         MatchStatusDisplayResponse statusDisplay,
         List<String> teamDisplayOrder,
@@ -42,6 +46,7 @@ public record MatchAppDetailResponse(
             Match match,
             Stadium registeredStadium,
             MatchDetailDocument matchDetail,
+            String currentCommentaryImageUrl,
             MatchStatusDisplayResponse statusDisplay,
             List<TeamStandingSummary> homeTeamStandings,
             List<TeamStandingSummary> awayTeamStandings,
@@ -63,6 +68,7 @@ public record MatchAppDetailResponse(
                 match.getStatusCode().name(),
                 match.getStatusCode().getDescription(),
                 resolveCurrentCommentary(matchDetail),
+                currentCommentaryImageUrl,
                 resolveCurrentCommentaryHighlighted(matchDetail),
                 statusDisplay,
                 match.resolveTeamDisplayOrder(),

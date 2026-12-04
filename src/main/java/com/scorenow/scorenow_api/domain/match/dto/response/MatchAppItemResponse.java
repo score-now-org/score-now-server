@@ -65,6 +65,10 @@ public class MatchAppItemResponse {
     @Schema(description = "현재 앱에 보여줄 중계 멘트", example = "홈팀이 선제골 이후 흐름을 잡습니다.")
     private String currentCommentary;
 
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    @Schema(description = "현재 중계 멘트의 이미지 URL. 이미지가 없으면 null입니다.", nullable = true)
+    private String currentCommentaryImageUrl;
+
     @Schema(description = "현재 앱에 보여줄 중계 멘트 강조 여부. currentCommentary가 없으면 null입니다.", example = "true")
     private Boolean isCurrentCommentaryHighlighted;
 
@@ -167,6 +171,7 @@ public class MatchAppItemResponse {
             SportCode sportCode,
             Stadium registeredStadium,
             MatchDetailDocument matchDetail,
+            String currentCommentaryImageUrl,
             MatchStatusDisplayResponse matchStatusDisplayResponse,
             List<TeamStandingSummary> homeTeamStandings,
             List<TeamStandingSummary> awayTeamStandings,
@@ -185,6 +190,7 @@ public class MatchAppItemResponse {
                 .statusCode(match.getStatusCode().name())
                 .statusName(match.getStatusCode().getDescription())
                 .currentCommentary(resolveCurrentCommentary(matchDetail))
+                .currentCommentaryImageUrl(currentCommentaryImageUrl)
                 .isCurrentCommentaryHighlighted(resolveCurrentCommentaryHighlighted(matchDetail))
                 .statusDisplay(matchStatusDisplayResponse)
                 .teamDisplayOrder(match.resolveTeamDisplayOrder())

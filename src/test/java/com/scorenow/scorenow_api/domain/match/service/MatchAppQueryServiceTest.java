@@ -7,6 +7,7 @@ import com.scorenow.scorenow_api.domain.league.entity.League;
 import com.scorenow.scorenow_api.domain.league.service.standings.TeamStandingLookupService;
 import com.scorenow.scorenow_api.domain.league.service.standings.model.LeagueTeamKey;
 import com.scorenow.scorenow_api.domain.league.service.standings.model.TeamStandingSummary;
+import com.scorenow.scorenow_api.domain.match.document.MatchCommentaryDocument;
 import com.scorenow.scorenow_api.domain.match.document.MatchDetailDocument;
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.baseball.BaseballBase;
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.baseball.BaseballBaseStates;
@@ -31,6 +32,7 @@ import com.scorenow.scorenow_api.domain.match.entity.Match;
 import com.scorenow.scorenow_api.domain.match.entity.MatchResult;
 import com.scorenow.scorenow_api.domain.match.entity.MatchStatus;
 import com.scorenow.scorenow_api.domain.match.model.MatchAppStatusGroup;
+import com.scorenow.scorenow_api.domain.match.repository.MatchCommentaryRepository;
 import com.scorenow.scorenow_api.domain.match.repository.MatchDetailRepository;
 import com.scorenow.scorenow_api.domain.match.repository.jpa.FeaturedMatchRepository;
 import com.scorenow.scorenow_api.domain.match.repository.jpa.MatchRepository;
@@ -75,6 +77,9 @@ class MatchAppQueryServiceTest {
 
     @Mock
     private MatchDetailRepository matchDetailRepository;
+
+    @Mock
+    private MatchCommentaryRepository matchCommentaryRepository;
 
     @Mock
     private MatchStatusDisplayResolver matchStatusDisplayResolver;
@@ -201,7 +206,7 @@ class MatchAppQueryServiceTest {
                 new MatchAppSportResponseMapperRegistry(List.of(new BaseballMatchAppSportResponseMapper()));
         MatchAppQueryService queryService = new MatchAppQueryService(
                 matchStatusDisplayResolver, registry, teamStandingLookupService, matchOddsAppQueryService,
-                matchRepository, matchDetailRepository, featuredMatchRepository, stadiumRepository);
+                matchRepository, matchDetailRepository, matchCommentaryRepository, featuredMatchRepository, stadiumRepository);
         given(matchRepository.findById(match.getId())).willReturn(Optional.of(match));
         given(matchDetailRepository.findById(match.getId())).willReturn(Optional.of(matchDetail));
 
@@ -308,10 +313,97 @@ class MatchAppQueryServiceTest {
 
         MatchAppItemResponse response = leagueGroup.getMatches().get(0);
         assertThat(response.getCurrentCommentary()).isEqualTo("선제골 이후 홈팀이 흐름을 잡습니다.");
+        assertThat(response.getCurrentCommentaryImageUrl()).isNull();
         assertThat(response.getHomeScore()).isEqualTo(1);
         assertThat(response.getAwayScore()).isEqualTo(0);
         assertThat(response.getStatusDisplay()).isSameAs(statusDisplayResponse);
         assertThat(response.getStatusDisplay().getDisplayText()).isEqualTo("전반 27");
+        verifyNoInteractions(matchCommentaryRepository);
+    }
+
+    @Test
+    void 목록의_일반_경기와_핫매치는_현재_멘트_ID로_이미지를_한_번에_조회한다() {
+        LocalDate date = LocalDate.of(2026, 6, 2);
+        Match regular = createMatch(1L, MatchStatus.IN_PLAY, date.atTime(19, 0), 1, 0);
+        Match hot = createMatch(2L, MatchStatus.IN_PLAY, date.atTime(20, 0), 0, 1);
+        MatchDetailDocument regularDetail = MatchDetailDocument.builder()
+                .id(regular.getId()).currentCommentaryId("text").currentCommentary("일반 경기 멘트").build();
+        MatchDetailDocument hotDetail = MatchDetailDocument.builder()
+                .id(hot.getId()).currentCommentaryId("photo").currentCommentary("핫매치 멘트").build();
+        String imageUrl = "https://example.test/commentary.png";
+        var storedImage = MatchCommentaryDocument.builder()
+                .id("photo").matchId(hot.getId()).imageUrl(imageUrl).visible(false).build();
+        var storedText = MatchCommentaryDocument.builder().id("text").matchId(regular.getId()).build();
+
+        givenAppMatches(date, SportCode.FOOTBALL, 2L, regular, hot);
+        given(featuredMatchRepository.findAllByDisplayDateAndMatchIds(date, Set.of(1L, 2L)))
+                .willReturn(List.of(featuredMatch(hot.getId(), date, FeaturedMatchType.HOT_MATCH, 1)));
+        given(matchDetailRepository.findAllById(List.of(1L, 2L))).willReturn(List.of(regularDetail, hotDetail));
+        given(matchCommentaryRepository.findAllById(Set.of("photo", "text"))).willReturn(List.of(storedImage, storedText));
+
+        MatchAppResponse response = matchAppQueryService.getMatchesWithFeatured(date, SportCode.FOOTBALL, 2L);
+
+        MatchAppItemResponse regularItem = response.getLeagueMatches().get(0).getMatches().get(0);
+        assertThat(regularItem.getCurrentCommentary()).isEqualTo("일반 경기 멘트");
+        assertThat(regularItem.getCurrentCommentaryImageUrl()).isNull();
+        MatchAppItemResponse hotItem = response.getFeaturedMatches().getHotMatches().get(0).getMatch();
+        assertThat(hotItem.getCurrentCommentary()).isEqualTo("핫매치 멘트");
+        assertThat(hotItem.getCurrentCommentaryImageUrl()).isEqualTo(imageUrl);
+        verify(matchCommentaryRepository).findAllById(Set.of("photo", "text"));
+    }
+
+    @Test
+    void 상세_재조회는_텍스트_멘트로_교체되거나_삭제되면_이전_이미지를_내려주지_않는다() {
+        Match match = createBaseballMatch(100L);
+        MatchDetailDocument detail = MatchDetailDocument.builder().id(match.getId()).build();
+        String imageUrl = "https://example.test/commentary.png";
+        var storedImage = MatchCommentaryDocument.builder()
+                .id("photo").matchId(match.getId()).imageUrl(imageUrl).build();
+        var storedText = MatchCommentaryDocument.builder().id("text").matchId(match.getId()).build();
+
+        given(matchRepository.findById(match.getId())).willReturn(Optional.of(match));
+        given(matchDetailRepository.findById(match.getId())).willReturn(Optional.of(detail));
+        given(matchCommentaryRepository.findById("photo")).willReturn(Optional.of(storedImage));
+        given(matchCommentaryRepository.findById("text")).willReturn(Optional.of(storedText));
+
+        detail.updateCurrentCommentary("이미지 멘트", "photo", true);
+        MatchAppDetailResponse imageResponse = matchAppQueryService.getMatch(match.getId());
+        assertThat(imageResponse.currentCommentary()).isEqualTo("이미지 멘트");
+        assertThat(imageResponse.currentCommentaryImageUrl()).isEqualTo(imageUrl);
+
+        detail.updateCurrentCommentary("텍스트 멘트", "text", false);
+        MatchAppDetailResponse textResponse = matchAppQueryService.getMatch(match.getId());
+        assertThat(textResponse.currentCommentary()).isEqualTo("텍스트 멘트");
+        assertThat(textResponse.currentCommentaryImageUrl()).isNull();
+
+        detail.updateCurrentCommentary(null, null, false);
+        MatchAppDetailResponse deletedResponse = matchAppQueryService.getMatch(match.getId());
+        assertThat(deletedResponse.currentCommentary()).isNull();
+        assertThat(deletedResponse.currentCommentaryImageUrl()).isNull();
+    }
+
+    @Test
+    void 상세_조회는_다른_경기의_중계_멘트_이미지를_반환하지_않는다() {
+        Match match = createBaseballMatch(100L);
+        MatchDetailDocument detail = MatchDetailDocument.builder()
+                .id(match.getId())
+                .currentCommentary("현재 멘트")
+                .currentCommentaryId("other-match-photo")
+                .build();
+        var otherMatchCommentary = MatchCommentaryDocument.builder()
+                .id("other-match-photo")
+                .matchId(101L)
+                .imageUrl("https://example.test/other-match.png")
+                .build();
+
+        given(matchRepository.findById(match.getId())).willReturn(Optional.of(match));
+        given(matchDetailRepository.findById(match.getId())).willReturn(Optional.of(detail));
+        given(matchCommentaryRepository.findById("other-match-photo")).willReturn(Optional.of(otherMatchCommentary));
+
+        MatchAppDetailResponse response = matchAppQueryService.getMatch(match.getId());
+
+        assertThat(response.currentCommentary()).isEqualTo("현재 멘트");
+        assertThat(response.currentCommentaryImageUrl()).isNull();
     }
 
     @Test
