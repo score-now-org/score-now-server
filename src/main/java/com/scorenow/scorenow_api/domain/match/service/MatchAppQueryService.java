@@ -4,12 +4,14 @@ import com.scorenow.scorenow_api.domain.league.entity.League;
 import com.scorenow.scorenow_api.domain.league.service.standings.TeamStandingLookupService;
 import com.scorenow.scorenow_api.domain.league.service.standings.model.LeagueTeamKey;
 import com.scorenow.scorenow_api.domain.league.service.standings.model.TeamStandingSummary;
+import com.scorenow.scorenow_api.domain.match.document.MatchCommentaryDocument;
 import com.scorenow.scorenow_api.domain.match.document.MatchDetailDocument;
 import com.scorenow.scorenow_api.domain.match.dto.response.*;
 import com.scorenow.scorenow_api.domain.match.entity.FeaturedMatch;
 import com.scorenow.scorenow_api.domain.match.entity.FeaturedMatchType;
 import com.scorenow.scorenow_api.domain.match.entity.Match;
 import com.scorenow.scorenow_api.domain.match.model.MatchAppStatusGroup;
+import com.scorenow.scorenow_api.domain.match.repository.MatchCommentaryRepository;
 import com.scorenow.scorenow_api.domain.match.repository.MatchDetailRepository;
 import com.scorenow.scorenow_api.domain.match.repository.jpa.FeaturedMatchRepository;
 import com.scorenow.scorenow_api.domain.match.repository.jpa.MatchRepository;
@@ -56,6 +58,7 @@ public class MatchAppQueryService {
 
     private final MatchRepository matchRepository;
     private final MatchDetailRepository matchDetailRepository;
+    private final MatchCommentaryRepository matchCommentaryRepository;
     private final FeaturedMatchRepository featuredMatchRepository;
     private final StadiumRepository stadiumRepository;
 
@@ -69,6 +72,7 @@ public class MatchAppQueryService {
 
         MatchDetailDocument matchDetailDocument = matchDetailRepository.findById(matchId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.MATCH_DETAIL_NOT_FOUND));
+        String currentCommentaryImageUrl = loadCurrentCommentaryImageUrls(Map.of(matchId, matchDetailDocument)).get(matchId);
 
         Stadium stadium = match.getStadiumId() != null
                 ? stadiumRepository.findById(match.getStadiumId()).orElse(null)
@@ -90,6 +94,7 @@ public class MatchAppQueryService {
                 match,
                 stadium,
                 matchDetailDocument,
+                currentCommentaryImageUrl,
                 matchStatusDisplayResolver.resolve(match, matchDetailDocument),
                 homeTeamStandings,
                 awayTeamStandings,
@@ -247,6 +252,7 @@ public class MatchAppQueryService {
                         MatchDetailDocument::getId,
                         Function.identity(),
                         (first, second) -> first));
+        Map<Long, String> commentaryImageUrlByMatchId = loadCurrentCommentaryImageUrls(matchDetailById);
 
         // 조회 정렬 순서를 유지하면서 리그별 경기 목록으로 그룹핑
         Map<Long, List<Match>> matchesByLeague = new LinkedHashMap<>();
@@ -277,6 +283,7 @@ public class MatchAppQueryService {
                                         match.getSport().getSportCode(),
                                         findStadium(stadiumById, match.getStadiumId()),
                                         matchDetail,
+                                        commentaryImageUrlByMatchId.get(match.getId()),
                                         matchStatusDisplayResolver.resolve(match, matchDetail),
                                         teamStandings.getOrDefault(
                                                 new LeagueTeamKey(match.getLeagueId(), match.getHomeId()),
@@ -298,6 +305,26 @@ public class MatchAppQueryService {
                     );
                 })
                 .toList();
+    }
+
+    private Map<Long, String> loadCurrentCommentaryImageUrls(Map<Long, MatchDetailDocument> matchDetailById) {
+        Set<String> commentaryIds = matchDetailById.values().stream()
+                .filter(detail -> detail.getCurrentCommentary() != null)
+                .map(MatchDetailDocument::getCurrentCommentaryId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        if (commentaryIds.isEmpty()) {
+            return Map.of();
+        }
+
+        return matchCommentaryRepository.findAllById(commentaryIds).stream()
+                .filter(commentary -> commentary.getImageUrl() != null)
+                .filter(commentary -> {
+                    MatchDetailDocument detail = matchDetailById.get(commentary.getMatchId());
+                    return detail != null && detail.getCurrentCommentary() != null
+                            && commentary.getId().equals(detail.getCurrentCommentaryId());
+                })
+                .collect(toMap(MatchCommentaryDocument::getMatchId, MatchCommentaryDocument::getImageUrl));
     }
 
     /**

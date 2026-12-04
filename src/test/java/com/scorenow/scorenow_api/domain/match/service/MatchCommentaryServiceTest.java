@@ -25,6 +25,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.time.LocalDateTime;
@@ -124,6 +125,33 @@ class MatchCommentaryServiceTest {
     }
 
     @Test
+    void 중계글_모음은_본문과_저장한_이미지_URL을_함께_반환한다() throws Exception {
+        MatchDetailDocument detail = createMatchDetailDocument();
+        Long matchId = detail.getId();
+        given(matchRepository.existsById(matchId)).willReturn(true);
+        var image = new MockMultipartFile("image", "play.png", "image/png", new byte[]{1});
+        matchCommentaryService.saveCommentary(matchId, "이미지 첨부", false, true, image);
+        String imageCommentaryId = detail.getCurrentCommentaryId();
+        String imageUrl = matchCommentaryRepository.findById(imageCommentaryId).orElseThrow().getImageUrl();
+        assertThat(imageUrl).isNotBlank();
+        matchCommentaryService.saveCommentary(matchId, "텍스트만 등록", false, true, null);
+        matchCommentaryService.saveCommentary(matchId, "기록 저장 OFF", false, false, image);
+
+        var mvc = MockMvcBuilders.standaloneSetup(new AdminMatchCommentaryController(matchCommentaryService)).build();
+        var json = mvc.perform(get("/api/v1/admin/matches/{matchId}/commentaries", matchId)
+                        .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+        var mapper = new ObjectMapper();
+        var commentaries = mapper.readTree(json).get("data");
+
+        assertThat(commentaries).extracting(item -> item.path("content").asText(), item -> item.get("imageUrl"))
+                .containsExactlyInAnyOrder(
+                        tuple("이미지 첨부", mapper.getNodeFactory().textNode(imageUrl)),
+                        tuple("텍스트만 등록", mapper.getNodeFactory().nullNode()));
+    }
+
+    @Test
     void 같은_내용의_중계글을_고유_ID로_구분하고_이전_글만_삭제한다() throws Exception {
         MatchDetailDocument detail = createMatchDetailDocument();
         Long matchId = detail.getId();
@@ -207,9 +235,9 @@ class MatchCommentaryServiceTest {
                 .statusCode(MatchStatus.IN_PLAY)
                 .build();
         var itemResponse = MatchAppItemResponse.from(match, SportCode.FOOTBALL, null, detail,
-                null, List.of(), List.of(), null, List.of());
+                null, null, List.of(), List.of(), null, List.of());
         var detailResponse = MatchAppDetailResponse.from(match, null, detail,
-                null, List.of(), List.of(), null, List.of());
+                null, null, List.of(), List.of(), null, List.of());
         assertThat(itemResponse.getCurrentCommentary()).isNull();
         assertThat(itemResponse.getIsCurrentCommentaryHighlighted()).isNull();
         assertThat(detailResponse.currentCommentary()).isNull();

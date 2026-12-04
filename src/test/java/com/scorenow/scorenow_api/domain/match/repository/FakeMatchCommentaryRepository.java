@@ -24,6 +24,11 @@ public class FakeMatchCommentaryRepository implements MatchCommentaryRepository 
     }
 
     @Override
+    public List<MatchCommentaryDocument> findAllById(Set<String> ids) {
+        return ids.stream().map(this::findById).flatMap(Optional::stream).toList();
+    }
+
+    @Override
     public boolean existsVisibleCommentary(Long matchId, String commentaryId) {
         return findById(commentaryId)
                 .filter(commentary -> matchId.equals(commentary.getMatchId()))

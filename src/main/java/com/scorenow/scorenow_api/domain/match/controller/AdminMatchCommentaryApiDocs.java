@@ -32,7 +32,7 @@ public interface AdminMatchCommentaryApiDocs {
             description = """
                     특정 경기에 등록된 중계 멘트 목록을 조회합니다.
                     중계글 기록 저장 ON 상태에서 작성된 중계 멘트만 조회됩니다.
-                    응답은 commentaryId, content, highlighted, createdAt을 포함합니다.
+                    응답은 commentaryId, content, imageUrl, highlighted, createdAt을 포함합니다.
                     """
     )
     ApiResponse<List<AdminMatchCommentaryResponse>> getCommentaries(

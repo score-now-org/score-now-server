@@ -1,5 +1,6 @@
 package com.scorenow.scorenow_api.domain.match.dto.response;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.scorenow.scorenow_api.domain.match.document.MatchCommentaryDocument;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Builder;
@@ -18,6 +19,10 @@ public class AdminMatchCommentaryResponse {
     @Schema(description = "중계 멘트", example = "홈팀이 공격 흐름을 잡습니다.")
     private String content;
 
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    @Schema(description = "첨부 이미지 URL. 이미지가 없으면 null입니다.", nullable = true)
+    private String imageUrl;
+
     @Schema(description = "강조 중계 멘트 여부", example = "true")
     private boolean highlighted;
 
@@ -28,6 +33,7 @@ public class AdminMatchCommentaryResponse {
         return AdminMatchCommentaryResponse.builder()
                 .commentaryId(document.getId())
                 .content(document.getContent())
+                .imageUrl(document.getImageUrl())
                 .highlighted(document.isHighlighted())
                 .createdAt(document.getCreatedAt())
                 .build();
