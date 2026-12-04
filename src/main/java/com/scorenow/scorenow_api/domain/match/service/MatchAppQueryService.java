@@ -72,7 +72,14 @@ public class MatchAppQueryService {
 
         MatchDetailDocument matchDetailDocument = matchDetailRepository.findById(matchId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.MATCH_DETAIL_NOT_FOUND));
-        String currentCommentaryImageUrl = loadCurrentCommentaryImageUrls(Map.of(matchId, matchDetailDocument)).get(matchId);
+        String currentCommentaryId = matchDetailDocument.getCurrentCommentaryId();
+        String currentCommentaryImageUrl = null;
+        if (matchDetailDocument.getCurrentCommentary() != null && currentCommentaryId != null) {
+            currentCommentaryImageUrl = matchCommentaryRepository.findById(currentCommentaryId)
+                    .filter(commentary -> matchId.equals(commentary.getMatchId()))
+                    .map(MatchCommentaryDocument::getImageUrl)
+                    .orElse(null);
+        }
 
         Stadium stadium = match.getStadiumId() != null
                 ? stadiumRepository.findById(match.getStadiumId()).orElse(null)

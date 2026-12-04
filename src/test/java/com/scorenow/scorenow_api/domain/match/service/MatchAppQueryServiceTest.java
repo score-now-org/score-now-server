@@ -363,8 +363,8 @@ class MatchAppQueryServiceTest {
 
         given(matchRepository.findById(match.getId())).willReturn(Optional.of(match));
         given(matchDetailRepository.findById(match.getId())).willReturn(Optional.of(detail));
-        given(matchCommentaryRepository.findAllById(Set.of("photo"))).willReturn(List.of(storedImage));
-        given(matchCommentaryRepository.findAllById(Set.of("text"))).willReturn(List.of(storedText));
+        given(matchCommentaryRepository.findById("photo")).willReturn(Optional.of(storedImage));
+        given(matchCommentaryRepository.findById("text")).willReturn(Optional.of(storedText));
 
         detail.updateCurrentCommentary("이미지 멘트", "photo", true);
         MatchAppDetailResponse imageResponse = matchAppQueryService.getMatch(match.getId());
@@ -380,6 +380,30 @@ class MatchAppQueryServiceTest {
         MatchAppDetailResponse deletedResponse = matchAppQueryService.getMatch(match.getId());
         assertThat(deletedResponse.currentCommentary()).isNull();
         assertThat(deletedResponse.currentCommentaryImageUrl()).isNull();
+    }
+
+    @Test
+    void 상세_조회는_다른_경기의_중계_멘트_이미지를_반환하지_않는다() {
+        Match match = createBaseballMatch(100L);
+        MatchDetailDocument detail = MatchDetailDocument.builder()
+                .id(match.getId())
+                .currentCommentary("현재 멘트")
+                .currentCommentaryId("other-match-photo")
+                .build();
+        var otherMatchCommentary = MatchCommentaryDocument.builder()
+                .id("other-match-photo")
+                .matchId(101L)
+                .imageUrl("https://example.test/other-match.png")
+                .build();
+
+        given(matchRepository.findById(match.getId())).willReturn(Optional.of(match));
+        given(matchDetailRepository.findById(match.getId())).willReturn(Optional.of(detail));
+        given(matchCommentaryRepository.findById("other-match-photo")).willReturn(Optional.of(otherMatchCommentary));
+
+        MatchAppDetailResponse response = matchAppQueryService.getMatch(match.getId());
+
+        assertThat(response.currentCommentary()).isEqualTo("현재 멘트");
+        assertThat(response.currentCommentaryImageUrl()).isNull();
     }
 
     @Test
