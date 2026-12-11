@@ -64,6 +64,24 @@ class AdminMemberSearchIntegrationTest {
         assertThat(page.getContent()).extracting("memberId").containsExactly(permanent.getId());
         assertThat(page.getContent().get(0).getSocialId()).isEqualTo("social%123");
     }
+    @Test void bannedMembersAreFilteredBeforePagingAndCounting() {
+        User first = user("ban1", "one", 0, UserStatus.BANNED);
+        user("active", "active", 0, UserStatus.ACTIVE);
+        User second = user("ban2", "two", 0, UserStatus.BANNED);
+        user("withdrawn", "withdrawn", 0, UserStatus.PERMANENTLY_WITHDRAWN);
+        em.flush(); em.clear();
+
+        MemberSearchCondition condition = new MemberSearchCondition();
+        condition.setStatus("banned");
+        var firstPage = service.getMembers(condition, PageRequest.of(0, 1, org.springframework.data.domain.Sort.by("id")));
+        var secondPage = service.getMembers(condition, PageRequest.of(1, 1, org.springframework.data.domain.Sort.by("id")));
+
+        assertThat(firstPage.getTotalElements()).isEqualTo(2);
+        assertThat(firstPage.getTotalPages()).isEqualTo(2);
+        assertThat(firstPage.getContent()).extracting("memberId").containsExactly(first.getId());
+        assertThat(secondPage.getTotalElements()).isEqualTo(2);
+        assertThat(secondPage.getContent()).extracting("memberId").containsExactly(second.getId());
+    }
     @Test void missingStatusIsReturnedAsNullNotTheTextNull() {
         User user = User.builder().provider("test").socialId("missing-status").build();
         assertThat(MemberListResponseDto.from(user).getStatus()).isNull();
