@@ -6,6 +6,7 @@ import com.scorenow.scorenow_api.external.betsapi.dto.BetsFootballViewResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
+import java.time.DateTimeException;
 import java.time.Instant;
 import java.util.List;
 
@@ -36,6 +37,20 @@ public class FootballDetailNormalizer {
                 .clock(normalizeClock(viewResult, phase))
                 .additionalTime(normalizeAdditionalTime(viewResult))
                 .build();
+    }
+
+    public FootballDetail normalizeCaptured(BetsFootballViewResponse.ViewResult viewResult, Instant capturedAt) {
+        FootballDetail detail = normalize(viewResult);
+        FootballClock clock = detail.getClock();
+        if (clock == null || clock.getPhase() == null) {
+            return detail.withFootballClock(null);
+        }
+
+        Instant providerUpdatedAt = clock.getProviderUpdatedAt();
+        return detail.withFootballClock(clock.toBuilder()
+                .clockSyncedAt(providerUpdatedAt == null ? capturedAt : providerUpdatedAt)
+                .running(false)
+                .build());
     }
 
     private FootballShootOutScore normalizeShootOutScore(BetsFootballViewResponse.ViewResult viewResult) {
@@ -233,7 +248,7 @@ public class FootballDetailNormalizer {
 
         try {
             return Instant.ofEpochSecond(Long.parseLong(inplayUpdatedAt));
-        } catch (NumberFormatException e) {
+        } catch (NumberFormatException | DateTimeException e) {
             return null;
         }
     }

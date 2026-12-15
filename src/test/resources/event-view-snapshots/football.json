@@ -1,0 +1,26 @@
+{
+  "success": 1,
+  "results": [
+    {
+      "id": "7002",
+      "sport_id": "1",
+      "time_status": "3",
+      "league": {"id": "120"},
+      "home": {"id": "201"},
+      "away": {"id": "202"},
+      "ss": "9-8"
+    },
+    {
+      "id": 1324,
+      "sport_id": "1",
+      "time_status": "1",
+      "league": {"id": "120"},
+      "home": {"id": "201"},
+      "away": {"id": "202"},
+      "ss": "2-1",
+      "stats": {"off_target": ["7", "2"], "on_target": ["5", "3"]},
+      "timer": {"tm": 12, "ts": 20, "tt": "1", "ta": 1, "md": 0},
+      "extra": {"stadium_data": {"id": "991", "name": "스냅샷 경기장"}}
+    }
+  ]
+}

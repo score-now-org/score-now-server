@@ -164,7 +164,22 @@ public class MatchDetailService {
         return merged;
     }
 
-    private BaseballInningScores mergeBaseballInningScores(BaseballInningScores current, BaseballInningScores incoming) {
+    static BaseballDetail mergeSnapshotBaseballDetail(SportDetail current, SportDetail incoming) {
+        BaseballDetail detail = resolveBaseballDetail(current);
+        BaseballInningScores provided = resolveBaseballDetail(incoming).getInningScores();
+        if (provided == null || provided.getScoresByHalfInning().values().stream().noneMatch(Objects::nonNull)) {
+            return detail;
+        }
+
+        BaseballInningScores merged = mergeBaseballInningScores(detail.getInningScores(), provided);
+        BaseballHalfInning halfInning = merged.resolveCurrentHalfInning();
+        return detail.toBuilder()
+                .inningScores(merged)
+                .currentHalfInning(resolveIncomingOrCurrent(detail.getCurrentHalfInning(), halfInning))
+                .build();
+    }
+
+    private static BaseballInningScores mergeBaseballInningScores(BaseballInningScores current, BaseballInningScores incoming) {
         if (current == null) {
             return incoming;
         }
@@ -230,7 +245,7 @@ public class MatchDetailService {
         throw new BusinessException(ErrorCode.INVALID_PARAMETER, "야구 View API 경기 팀 정보가 기존 Match와 일치하지 않습니다.");
     }
 
-    private FootballDetail mergeFootballDetail(SportDetail currentSportDetail, SportDetail newSportDetail) {
+    static FootballDetail mergeFootballDetail(SportDetail currentSportDetail, SportDetail newSportDetail) {
         FootballDetail currentFootballDetail = resolveFootballDetail(currentSportDetail);
         FootballDetail newFootballDetail = resolveFootballDetail(newSportDetail);
         return FootballDetail.builder()
@@ -245,7 +260,7 @@ public class MatchDetailService {
     /**
      * additionalTime은 구간별로 일부 값만 내려오므로 기존 값과 필드 단위로 병합한다.
      */
-    private FootballAdditionalTime mergeAdditionalTime(
+    private static FootballAdditionalTime mergeAdditionalTime(
             FootballAdditionalTime currentAdditionalTime,
             FootballAdditionalTime newAdditionalTime) {
 
@@ -313,7 +328,7 @@ public class MatchDetailService {
         eventPublisher.publishMatchStatusChanged(match.getId(), newStatus, matchStatusDisplayResponse.getDisplayText());
     }
 
-    private FootballDetail resolveFootballDetail(SportDetail sportDetail) {
+    private static FootballDetail resolveFootballDetail(SportDetail sportDetail) {
         if (sportDetail == null) {
             return FootballDetail.empty();
         }
@@ -325,7 +340,7 @@ public class MatchDetailService {
         return footballDetail;
     }
 
-    private BaseballDetail resolveBaseballDetail(SportDetail sportDetail) {
+    private static BaseballDetail resolveBaseballDetail(SportDetail sportDetail) {
         if (sportDetail == null) {
             return BaseballDetail.empty();
         }
@@ -337,7 +352,7 @@ public class MatchDetailService {
         return baseballDetail;
     }
 
-    private <T> T resolveIncomingOrCurrent(T currentValue, T incomingValue) {
+    private static <T> T resolveIncomingOrCurrent(T currentValue, T incomingValue) {
         return incomingValue != null ? incomingValue : currentValue;
     }
 }
