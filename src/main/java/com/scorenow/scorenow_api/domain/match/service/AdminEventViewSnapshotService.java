@@ -114,6 +114,10 @@ public class AdminEventViewSnapshotService {
         return switch (sportCode) {
             case FOOTBALL -> {
                 var result = readView(event, BetsFootballViewResponse.ViewResult.class);
+                var events = result.getEvents();
+                if (events != null && events.stream().anyMatch(Objects::isNull)) {
+                    throw invalid("events 배열에 null 항목이 있습니다.");
+                }
                 yield BetsViewSnapshotMapper.football(matchId, sportCode, result, null,
                         footballNormalizer.normalizeCaptured(result, request.capturedAt()));
             }

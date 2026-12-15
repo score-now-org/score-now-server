@@ -60,6 +60,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
@@ -246,6 +247,47 @@ class AdminEventViewSnapshotIntegrationTest {
         mvc.perform(get(DETAIL, footballMatchId))
                 .andExpect(jsonPath("$.data.footballDetail.clockSyncedAt").value(providerTime.getEpochSecond()))
                 .andExpect(jsonPath("$.data.footballDetail.running").value(false));
+    }
+
+    @Test
+    void 승부차기_이벤트에_null_항목이_있으면_입력을_거절하고_경기_데이터를_보존한다() throws Exception {
+        apply(footballMatchId, "1324", footballBatch, CAPTURED_AT)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.outcome").value("applied"));
+
+        ObjectNode event = footballEvent();
+        event.put("time_status", "3").put("ss", "4-3");
+        event.withObject("/timer").put("md", 4);
+        event.putArray("events").addNull();
+
+        apply(footballMatchId, "1324", footballBatch, CAPTURED_AT.plusMinutes(1))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("C001"))
+                .andExpect(jsonPath("$.error.message").value("events 배열에 null 항목이 있습니다."));
+
+        assertFootball(footballMatchId, MatchStatus.IN_PLAY, 2, 1);
+        assertFrozenClock();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void 승부차기_이벤트가_생략되거나_빈_배열이어도_스냅샷을_적용한다(boolean emptyEvents) throws Exception {
+        ObjectNode event = footballEvent();
+        event.withObject("/timer").put("md", 4);
+        if (emptyEvents) {
+            event.putArray("events");
+        } else {
+            event.remove("events");
+        }
+
+        apply(footballMatchId, "1324", footballBatch, CAPTURED_AT)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.outcome").value("applied"));
+
+        assertFootball(footballMatchId, MatchStatus.IN_PLAY, 2, 1);
+        mvc.perform(get(DETAIL, footballMatchId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.footballDetail.phaseCode").value("PENALTY_SHOOTOUT"));
     }
 
     private void assertFrozenClock() throws Exception {
