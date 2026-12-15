@@ -1,0 +1,12 @@
+{
+  "football": {
+    "id": 42, "sportId": 11, "leagueId": 12, "homeId": 21, "awayId": 22,
+    "statusCode": "IN_PLAY", "dataOrigin": "MANUAL", "manual": true,
+    "homeScore": 0, "awayScore": 0, "stadiumId": 41
+  },
+  "baseball": {
+    "id": 43, "sportId": 16, "leagueId": 13, "homeId": 31, "awayId": 32,
+    "statusCode": "IN_PLAY", "dataOrigin": "MANUAL", "manual": true,
+    "homeScore": 1, "awayScore": 0, "stadiumId": 41
+  }
+}

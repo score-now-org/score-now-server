@@ -1,6 +1,10 @@
 package com.scorenow.scorenow_api.domain.match.repository.mongo;
 
+import com.mongodb.client.result.UpdateResult;
 import com.scorenow.scorenow_api.domain.match.document.MatchDetailDocument;
+import com.scorenow.scorenow_api.domain.match.document.sportdetail.SportDetail;
+import com.scorenow.scorenow_api.domain.match.document.sportdetail.baseball.BaseballDetail;
+import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballDetail;
 import com.scorenow.scorenow_api.domain.match.repository.MatchDetailRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -73,6 +77,45 @@ public class MatchDetailRepositoryImpl implements MatchDetailRepository {
                 .set("updated_at", now);
 
         mongoTemplate.upsert(query, update, MatchDetailDocument.class);
+    }
+
+    @Override
+    public void updateSnapshotDetail(MatchDetailDocument current, SportDetail incoming, SportDetail merged) {
+        Criteria target = Criteria.where("_id").is(current.getId()).and("type").is(current.getType());
+        Update update = new Update().set("updated_at", LocalDateTime.now());
+
+        if (current.getSportDetail() == null) {
+            target.and("sportDetail").is(null);
+            update.set("sportDetail", merged);
+        } else if (incoming instanceof FootballDetail football && merged instanceof FootballDetail mergedFootball) {
+            updateFootballSnapshot(update, football, mergedFootball);
+        } else if (merged instanceof BaseballDetail baseball && merged != current.getSportDetail()) {
+            update.set("sportDetail.inningScores", baseball.getInningScores())
+                    .set("sportDetail.currentHalfInning", baseball.getCurrentHalfInning());
+        }
+
+        UpdateResult result = mongoTemplate.updateFirst(Query.query(target), update, MatchDetailDocument.class);
+        if (!result.wasAcknowledged() || result.getMatchedCount() != 1) {
+            throw new IllegalStateException("스냅샷 상세 저장을 확인할 수 없습니다.");
+        }
+    }
+
+    private void updateFootballSnapshot(Update update, FootballDetail incoming, FootballDetail merged) {
+        if (incoming.getClock() != null) {
+            update.set("sportDetail.clock", merged.getClock());
+        }
+        if (incoming.getShootOutScore() != null) {
+            update.set("sportDetail.shootOutScore", merged.getShootOutScore());
+        }
+        if (incoming.getAdditionalTime() != null) {
+            update.set("sportDetail.additionalTime", merged.getAdditionalTime());
+        }
+        if (incoming.getHomeStats() != null) {
+            update.set("sportDetail.homeStats", merged.getHomeStats());
+        }
+        if (incoming.getAwayStats() != null) {
+            update.set("sportDetail.awayStats", merged.getAwayStats());
+        }
     }
 
     @Override

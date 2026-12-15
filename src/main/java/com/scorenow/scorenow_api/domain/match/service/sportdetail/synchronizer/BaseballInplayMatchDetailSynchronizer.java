@@ -1,13 +1,12 @@
 package com.scorenow.scorenow_api.domain.match.service.sportdetail.synchronizer;
 
-import com.scorenow.scorenow_api.domain.common.enums.DataOrigin;
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.baseball.BaseballDetail;
 import com.scorenow.scorenow_api.domain.match.dto.sync.MatchDetailSyncSnapshot;
 import com.scorenow.scorenow_api.domain.match.dto.sync.MatchDetailSyncStadium;
 import com.scorenow.scorenow_api.domain.match.entity.Match;
-import com.scorenow.scorenow_api.domain.match.entity.MatchStatus;
 import com.scorenow.scorenow_api.domain.match.service.MatchDetailService;
 import com.scorenow.scorenow_api.domain.match.service.sportdetail.normalizer.BaseballDetailNormalizer;
+import com.scorenow.scorenow_api.domain.match.service.sportdetail.normalizer.BetsViewSnapshotMapper;
 import com.scorenow.scorenow_api.domain.sport.model.SportCode;
 import com.scorenow.scorenow_api.external.betsapi.BetsApiClient;
 import com.scorenow.scorenow_api.external.betsapi.dto.BetsBaseballViewResponse;
@@ -85,18 +84,8 @@ public class BaseballInplayMatchDetailSynchronizer implements InplayMatchDetailS
                 MatchDetailSyncStadium stadium = resolveStadium(baseballViewResult.getExtra());
                 BaseballDetail normalizedBaseballDetail = normalizer.normalize(baseballViewResult);
 
-                MatchDetailSyncSnapshot snapshot = new MatchDetailSyncSnapshot(
-                        DataOrigin.BETS,
-                        sportCode,
-                        matchId,
-                        baseballViewResult.getSportId(),
-                        resolveExternalTeamId(baseballViewResult.getHomeTeam()),
-                        resolveExternalTeamId(baseballViewResult.getAwayTeam()),
-                        baseballViewResult.getHomeScore(),
-                        baseballViewResult.getAwayScore(),
-                        MatchStatus.fromCode(baseballViewResult.getTimeStatus()),
-                        stadium,
-                        normalizedBaseballDetail
+                MatchDetailSyncSnapshot snapshot = BetsViewSnapshotMapper.baseball(
+                        matchId, sportCode, baseballViewResult, stadium, normalizedBaseballDetail
                 );
 
                 matchDetailService.updateInplayMatchDetail(snapshot);
@@ -137,9 +126,5 @@ public class BaseballInplayMatchDetailSynchronizer implements InplayMatchDetailS
 
         BetsBaseballViewResponse.StadiumData stadiumData = extra.getStadiumData();
         return new MatchDetailSyncStadium(stadiumData.getId(), stadiumData.getName(), stadiumData.getCity());
-    }
-
-    private String resolveExternalTeamId(BetsBaseballViewResponse.Team team) {
-        return team == null ? null : team.getId();
     }
 }

@@ -1,6 +1,8 @@
 package com.scorenow.scorenow_api.domain.match.repository;
 
 import com.scorenow.scorenow_api.domain.match.document.MatchDetailDocument;
+import com.scorenow.scorenow_api.domain.match.document.sportdetail.SportDetail;
+
 import java.util.List;
 import java.util.Optional;
 
@@ -16,6 +18,8 @@ public interface MatchDetailRepository {
     void clearCurrentCommentaryIfMatches(Long matchId, String commentaryId);
 
     void upsertMatchDetail(MatchDetailDocument matchDetailDocument);
+
+    void updateSnapshotDetail(MatchDetailDocument current, SportDetail incoming, SportDetail merged);
 
     void createInitialMatchDetailIfAbsent(MatchDetailDocument initialDocument);
 }

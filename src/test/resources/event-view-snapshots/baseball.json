@@ -1,0 +1,27 @@
+{
+  "success": 1,
+  "results": [
+    {
+      "id": 8002,
+      "sport_id": "16",
+      "time_status": "3",
+      "league": {"id": "130"},
+      "home": {"id": "302"},
+      "away": {"id": "301"},
+      "ss": "9-11"
+    },
+    {
+      "id": "8124",
+      "sport_id": "16",
+      "time_status": "1",
+      "league": {"id": "130"},
+      "home": {"id": "302"},
+      "away": {"id": "301"},
+      "ss": "4-6",
+      "scores": {
+        "run": {"home": "3", "away": "5"},
+        "2": {"home": "2", "away": null}
+      }
+    }
+  ]
+}

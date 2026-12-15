@@ -8,21 +8,19 @@ import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Component;
 
-import com.scorenow.scorenow_api.domain.common.enums.DataOrigin;
 import com.scorenow.scorenow_api.domain.match.document.MatchLineupDocument;
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballDetail;
 import com.scorenow.scorenow_api.domain.match.dto.sync.MatchDetailSyncSnapshot;
 import com.scorenow.scorenow_api.domain.match.dto.sync.MatchDetailSyncStadium;
 import com.scorenow.scorenow_api.domain.match.entity.Match;
-import com.scorenow.scorenow_api.domain.match.entity.MatchStatus;
 import com.scorenow.scorenow_api.domain.match.redis.InplayRedisService;
 import com.scorenow.scorenow_api.domain.match.repository.mongo.MatchLineupRepository;
 import com.scorenow.scorenow_api.domain.match.service.MatchDetailService;
+import com.scorenow.scorenow_api.domain.match.service.sportdetail.normalizer.BetsViewSnapshotMapper;
 import com.scorenow.scorenow_api.domain.match.service.sportdetail.normalizer.FootballDetailNormalizer;
 import com.scorenow.scorenow_api.domain.sport.model.SportCode;
 import com.scorenow.scorenow_api.external.betsapi.BetsApiClient;
 import com.scorenow.scorenow_api.external.betsapi.dto.BetsFootballViewResponse;
-import com.scorenow.scorenow_api.external.betsapi.dto.BetsScorePair;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -96,21 +94,9 @@ public class FootballInplayMatchDetailSynchronizer implements InplayMatchDetailS
 
 			try {
 				MatchDetailSyncStadium stadium = resolveStadium(footballViewResult.getExtra());
-				BetsScorePair score = BetsScorePair.parse(footballViewResult.getSs());
 				FootballDetail normalizedFootballDetail = normalizer.normalize(footballViewResult);
-
-				MatchDetailSyncSnapshot snapshot = new MatchDetailSyncSnapshot(
-					DataOrigin.BETS,
-					sportCode,
-					matchId,
-					footballViewResult.getSportId(),
-					null,
-					null,
-					score == null ? null : score.home(),
-					score == null ? null : score.away(),
-					MatchStatus.fromCode(footballViewResult.getTimeStatus()),
-					stadium,
-					normalizedFootballDetail
+				MatchDetailSyncSnapshot snapshot = BetsViewSnapshotMapper.football(
+					matchId, sportCode, footballViewResult, stadium, normalizedFootballDetail
 				);
 
 				// 경기 세부 정보 업데이트
