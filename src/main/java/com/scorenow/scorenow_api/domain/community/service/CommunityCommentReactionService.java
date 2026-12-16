@@ -31,7 +31,8 @@ public class CommunityCommentReactionService {
 	public CommunityCommentReactionResponse react(Long commentId, Long userId, CommunityCommentReactionRequest request) {
 		Long loginUserId = authService.requireLogin(userId);
 		User user = userReferenceService.requireActiveUser(loginUserId);
-		CommunityComment comment = referenceService.requireActiveComment(commentId);
+		CommunityComment comment = referenceService.requireVisibleComment(commentId, loginUserId);
+		referenceService.requireVisiblePost(comment.getPostId(), loginUserId);
 		boolean liked = request.getLiked();
 
 		reactionRepository.findByComment_IdAndUser_Id(commentId, loginUserId)

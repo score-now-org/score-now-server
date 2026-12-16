@@ -52,7 +52,8 @@ class CommunityCommentReactionServiceTest {
 
 		given(authService.requireLogin(userId)).willReturn(userId);
 		given(userReferenceService.requireActiveUser(userId)).willReturn(mock(User.class));
-		given(referenceService.requireActiveComment(commentId)).willReturn(comment);
+		given(referenceService.requireVisibleComment(commentId, userId)).willReturn(comment);
+		given(comment.getPostId()).willReturn(30L);
 		given(comment.getId()).willReturn(commentId);
 		given(request.getLiked()).willReturn(true);
 		given(reactionRepository.findByComment_IdAndUser_Id(commentId, userId)).willReturn(Optional.empty());
@@ -63,7 +64,8 @@ class CommunityCommentReactionServiceTest {
 		CommunityCommentReactionResponse response = service.react(commentId, userId, request);
 
 		assertThat(response.getLikeCount()).isEqualTo(7L);
-		then(referenceService).should().requireActiveComment(commentId);
+		then(referenceService).should().requireVisibleComment(commentId, userId);
+		then(referenceService).should().requireVisiblePost(30L, userId);
 		then(commentRepository).should().findLikeCountByIdAndStatus(commentId, CommunityCommentStatus.ACTIVE);
 	}
 }

@@ -3,7 +3,6 @@ package com.scorenow.scorenow_api.domain.chat.service;
 import java.util.List;
 
 import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -27,11 +26,12 @@ public class ChatHistoryService {
 	private final MatchReferenceService matchReferenceService;
 
 	@Transactional(readOnly = true)
-	public ChatMessageSliceResponse getMessages(Long matchId, Long cursor, int size) {
+	public ChatMessageSliceResponse getMessages(Long matchId, Long viewerId, Long cursor, int size) {
 		validateSize(size);
 		matchReferenceService.requireMatch(matchId);
 
-		List<ChatMessage> messages = findMessages(matchId, cursor, size);
+		List<ChatMessage> messages = chatMessageRepository.findVisibleMessages(matchId, viewerId, cursor,
+			PageRequest.of(0, size + 1));
 		boolean hasNext = hasNext(messages, size);
 
 		List<ChatMessage> slicedMessages = sliceMessages(messages, size);
@@ -44,16 +44,6 @@ public class ChatHistoryService {
 		if (size <= 0 || size > MAX_SIZE) {
 			throw new BusinessException(ErrorCode.INVALID_PARAMETER);
 		}
-	}
-
-	private List<ChatMessage> findMessages(Long matchId, Long cursor, int size) {
-		Pageable pageable = PageRequest.of(0, size + 1);
-
-		if (cursor == null) {
-			return chatMessageRepository.findByMatch_IdOrderByIdDesc(matchId, pageable);
-		}
-
-		return chatMessageRepository.findByMatch_IdAndIdLessThanOrderByIdDesc(matchId, cursor, pageable);
 	}
 
 	private boolean hasNext(List<ChatMessage> messages, int size) {

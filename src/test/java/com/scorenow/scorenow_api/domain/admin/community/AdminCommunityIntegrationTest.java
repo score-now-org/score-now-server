@@ -84,7 +84,7 @@ class AdminCommunityIntegrationTest {
         assertThat(posts.findById(post.getId()).orElseThrow().getStatus()).isEqualTo(CommunityPostStatus.DELETED);
         assertThat(posts.findById(post.getId()).orElseThrow().getCommentCount()).isZero();
         assertThat(comments.findById(second.getId()).orElseThrow().getStatus()).isEqualTo(CommunityCommentStatus.DELETED);
-        assertThat(comments.findByPost_IdAndStatusOrderByIdDesc(post.getId(), CommunityCommentStatus.ACTIVE, page)).isEmpty();
+        assertThat(comments.findLatestComments(post.getId(), CommunityCommentStatus.ACTIVE, null, null, page)).isEmpty();
         assertThatThrownBy(() -> service.deletePost(post.getId())).isInstanceOf(BusinessException.class);
     }
 

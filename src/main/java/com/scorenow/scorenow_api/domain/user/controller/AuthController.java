@@ -63,11 +63,11 @@ public class AuthController {
      *
      * @return
      */
-    @Operation(summary = "로그아웃", description = "Redis에서 RefreshToken을 삭제하고 로그아웃합니다.")
+    @Operation(summary = "로그아웃", description = "계정의 RefreshToken과 등록된 FCM 토큰을 삭제합니다.")
     @PostMapping("/logout")
     public ApiResponse<String> logout(
             @AuthenticationPrincipal Long id) {
-        tokenService.logout(id); // redis refreshToken 삭제
+        tokenService.logout(id);
         return ApiResponse.success();
     }
 
@@ -82,6 +82,14 @@ public class AuthController {
     public ApiResponse<UserDto> getProfile(
             @AuthenticationPrincipal Long id) {
         return ApiResponse.success(authService.getProfile(id));
+    }
+
+    @Operation(summary = "프로필·배너 이미지 변경", description = "생략한 필드는 유지하고 null로 전달한 이미지는 삭제합니다.")
+    @SecurityRequirement(name = "bearerAuth")
+    @PatchMapping("/profile")
+    public ApiResponse<UserDto> updateProfile(@AuthenticationPrincipal Long id,
+            @RequestBody UpdateProfileRequestDto request) {
+        return ApiResponse.success(authService.updateProfile(id, request));
     }
 
     /**

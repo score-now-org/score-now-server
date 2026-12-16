@@ -7,6 +7,13 @@ import org.junit.jupiter.api.Test;
 import com.scorenow.scorenow_api.global.exception.BusinessException;
 
 class ForbiddenWordFilterTest {
+    @Test void preservesSportsTermsAndMasksDisguisedWords() {
+        ForbiddenWordRepository repository = mock(ForbiddenWordRepository.class);
+        when(repository.findAllForFiltering()).thenReturn(List.of(new ForbiddenWord("시발", "***")));
+        var filter = new ForbiddenWordFilter(repository);
+        assertThat(filter.apply("공격의 시발점, 시. 발!", 100)).isEqualTo("공격의 시발점, ***!");
+    }
+
     @Test void filtersBothFieldsFromOneRuleSnapshotAndRejectsOversizedInput() {
         ForbiddenWordRepository repository = mock(ForbiddenWordRepository.class);
         ForbiddenWordFilter filter = new ForbiddenWordFilter(repository);

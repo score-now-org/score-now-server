@@ -44,8 +44,10 @@ public interface CommunityPostRepository extends JpaRepository<CommunityPost, Lo
 		update CommunityPost p
 		set p.viewCount = p.viewCount + 1
 		where p.id = :postId and p.status = :status
+			and not exists (select 1 from UserBlock b where b.blocker.id = :viewerId and b.blocked = p.author)
 		""")
-	int increaseViewCount(@Param("postId") Long postId, @Param("status") CommunityPostStatus status);
+	int increaseViewCount(@Param("postId") Long postId, @Param("status") CommunityPostStatus status,
+		@Param("viewerId") Long viewerId);
 
 	@Modifying(clearAutomatically = true, flushAutomatically = true)
 	@Query("""

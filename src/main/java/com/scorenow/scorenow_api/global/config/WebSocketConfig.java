@@ -7,6 +7,7 @@ import org.springframework.web.socket.config.annotation.EnableWebSocketMessageBr
 import org.springframework.web.socket.config.annotation.StompEndpointRegistry;
 import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerConfigurer;
 
+import com.scorenow.scorenow_api.global.websocket.interceptor.ChatBlockInterceptor;
 import com.scorenow.scorenow_api.global.websocket.interceptor.StompAuthChannelInterceptor;
 
 @Configuration
@@ -35,5 +36,10 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 	@Override
 	public void configureClientInboundChannel(ChannelRegistration registration) {
 		registration.interceptors(stompAuthChannelInterceptor);
+	}
+
+	@Override
+	public void configureClientOutboundChannel(ChannelRegistration registration) {
+		registration.interceptors(new ChatBlockInterceptor());
 	}
 }

@@ -1,5 +1,6 @@
 package com.scorenow.scorenow_api.domain.chat.controller;
 
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -33,15 +34,17 @@ public class ChatHistoryController {
 		3. cursor가 있으면 해당 chatId보다 오래된 메시지를 최신순으로 조회합니다.
 
 		예: 첫 요청의 마지막 chatId가 121이면, 다음 요청은 ?cursor=121&size=30으로 호출합니다.
-		각 메시지는 chatId, profileImageUrl, senderNickname, message, createdAt을 포함합니다.
+		각 메시지는 chatId, senderId, profileImageUrl, senderNickname, message, createdAt을 포함합니다.
+		인증 시 차단한 작성자의 메시지를 제외합니다.
 		""")
 	@GetMapping("/{matchId}/history")
 	public ApiResponse<ChatMessageSliceResponse> getHistory(
+		@AuthenticationPrincipal Long viewerId,
 		@Parameter(description = "경기 ID", example = "1") @PathVariable Long matchId,
 
 		@Parameter(description = "이전 응답의 nextCursor. 해당 chatId보다 오래된 메시지를 조회합니다. 최초 요청에는 생략합니다.", example = "121") @RequestParam(required = false) Long cursor,
 
 		@Parameter(description = "조회할 메시지 개수. 1~100, 기본값 30", example = "30") @RequestParam(defaultValue = DEFAULT_SIZE) int size) {
-		return ApiResponse.success(chatHistoryService.getMessages(matchId, cursor, size));
+		return ApiResponse.success(chatHistoryService.getMessages(matchId, viewerId, cursor, size));
 	}
 }

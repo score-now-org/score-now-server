@@ -41,6 +41,7 @@ import com.scorenow.scorenow_api.global.config.AdminFeatureMigrations;
 import com.scorenow.scorenow_api.global.config.LeagueMigrations;
 import com.zaxxer.hikari.HikariDataSource;
 
+import com.scorenow.scorenow_api.global.config.UserContentMigrations;
 import db.migration.SchemaMigration;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -73,6 +74,24 @@ class DatabaseMigrationMySqlTest {
              Statement statement = connection.createStatement()) {
             statement.execute("DROP DATABASE `" + schema + "`");
         }
+    }
+
+    @Test
+    void userContentMigrationKeepsExistingImagesAndModerationRules() throws Exception {
+        createCoreTables();
+        execute("ALTER TABLE users ADD profile_image_url VARCHAR(255) NULL");
+        execute("INSERT INTO users (id, profile_image_url) VALUES (1, 'original'), (2, NULL)");
+        execute("CREATE TABLE forbidden_words (id BIGINT AUTO_INCREMENT PRIMARY KEY, word VARCHAR(100), replacement VARCHAR(100), created_at DATETIME(6), updated_at DATETIME(6))");
+        execute("INSERT INTO forbidden_words (word, replacement) VALUES ('custom', 'keep')");
+        run(flyway(new UserContentMigrations.V20261216_01__UserContent()));
+        assertThat(scalar("SELECT COUNT(*) FROM users WHERE profile_image_url = 'original' AND banner_image_url IS NULL")).isOne();
+        assertThat(scalar("SELECT COUNT(*) FROM forbidden_words")).isOne();
+        execute("INSERT INTO user_blocks (blocker_id, blocked_id) VALUES (1, 2)");
+        execute("INSERT INTO user_fcm_tokens (user_id, token, platform) VALUES (1, 'Token', 'IOS'), (1, 'token', 'IOS')");
+        assertThat(scalar("SELECT COUNT(*) FROM user_fcm_tokens")).isEqualTo(2);
+        execute("DELETE FROM users WHERE id = 1");
+        assertThat(scalar("SELECT COUNT(*) FROM user_blocks")).isZero();
+        assertThat(scalar("SELECT COUNT(*) FROM user_fcm_tokens")).isZero();
     }
 
     @Test

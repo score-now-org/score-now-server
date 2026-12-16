@@ -1,7 +1,6 @@
 package com.scorenow.scorenow_api.domain.chat.service;
 
 import static org.assertj.core.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.BDDMockito.*;
 import static org.mockito.Mockito.verifyNoInteractions;
 
@@ -14,7 +13,6 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Pageable;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import com.scorenow.scorenow_api.domain.chat.dto.ChatMessageResponse;
@@ -44,14 +42,14 @@ class ChatHistoryServiceTest {
 		Long matchId = 1L;
 		int size = 2;
 		given(matchReferenceService.requireMatch(matchId)).willReturn(Match.builder().id(matchId).build());
-		given(chatMessageRepository.findByMatch_IdOrderByIdDesc(matchId, PageRequest.of(0, size + 1)))
+		given(chatMessageRepository.findVisibleMessages(matchId, 7L, null, PageRequest.of(0, size + 1)))
 			.willReturn(List.of(
 				message(5L, matchId, "message-5"),
 				message(4L, matchId, "message-4"),
 				message(3L, matchId, "message-3")
 			));
 
-		ChatMessageSliceResponse response = chatHistoryService.getMessages(matchId, null, size);
+		ChatMessageSliceResponse response = chatHistoryService.getMessages(matchId, 7L, null, size);
 
 		assertThat(response.getMessages()).hasSize(2);
 		assertThat(response.getMessages()).extracting(ChatMessageResponse::getMessage)
@@ -62,8 +60,7 @@ class ChatHistoryServiceTest {
 			.containsExactly("https://cdn.score-now.com/profiles/10.png", "https://cdn.score-now.com/profiles/10.png");
 		assertThat(response.getNextCursor()).isEqualTo(4L);
 		assertThat(response.isHasNext()).isTrue();
-		then(chatMessageRepository).should(never())
-			.findByMatch_IdAndIdLessThanOrderByIdDesc(anyLong(), anyLong(), any(Pageable.class));
+		assertThat(response.getMessages()).extracting(ChatMessageResponse::getSenderId).containsExactly(10L, 10L);
 	}
 
 	@Test
@@ -72,20 +69,19 @@ class ChatHistoryServiceTest {
 		Long cursor = 5L;
 		int size = 2;
 		given(matchReferenceService.requireMatch(matchId)).willReturn(Match.builder().id(matchId).build());
-		given(chatMessageRepository.findByMatch_IdAndIdLessThanOrderByIdDesc(matchId, cursor, PageRequest.of(0, size + 1)))
+		given(chatMessageRepository.findVisibleMessages(matchId, null, cursor, PageRequest.of(0, size + 1)))
 			.willReturn(List.of(
 				message(4L, matchId, "message-4"),
 				message(3L, matchId, "message-3")
 			));
 
-		ChatMessageSliceResponse response = chatHistoryService.getMessages(matchId, cursor, size);
+		ChatMessageSliceResponse response = chatHistoryService.getMessages(matchId, null, cursor, size);
 
 		assertThat(response.getMessages()).hasSize(2);
 		assertThat(response.getMessages()).extracting(ChatMessageResponse::getMessage)
 			.containsExactly("message-4", "message-3");
 		assertThat(response.getNextCursor()).isEqualTo(3L);
 		assertThat(response.isHasNext()).isFalse();
-		then(chatMessageRepository).should(never()).findByMatch_IdOrderByIdDesc(anyLong(), any(Pageable.class));
 	}
 
 	@Test
@@ -93,10 +89,10 @@ class ChatHistoryServiceTest {
 		Long matchId = 1L;
 		int size = 30;
 		given(matchReferenceService.requireMatch(matchId)).willReturn(Match.builder().id(matchId).build());
-		given(chatMessageRepository.findByMatch_IdOrderByIdDesc(matchId, PageRequest.of(0, size + 1)))
+		given(chatMessageRepository.findVisibleMessages(matchId, null, null, PageRequest.of(0, size + 1)))
 			.willReturn(List.of());
 
-		ChatMessageSliceResponse response = chatHistoryService.getMessages(matchId, null, size);
+		ChatMessageSliceResponse response = chatHistoryService.getMessages(matchId, null, null, size);
 
 		assertThat(response.getMessages()).isEmpty();
 		assertThat(response.getNextCursor()).isNull();
@@ -109,13 +105,14 @@ class ChatHistoryServiceTest {
 		ChatMessage chatMessage = message(5L, matchId, "message-5");
 		ReflectionTestUtils.setField(chatMessage, "user", null);
 		given(matchReferenceService.requireMatch(matchId)).willReturn(Match.builder().id(matchId).build());
-		given(chatMessageRepository.findByMatch_IdOrderByIdDesc(matchId, PageRequest.of(0, 31)))
+		given(chatMessageRepository.findVisibleMessages(matchId, null, null, PageRequest.of(0, 31)))
 			.willReturn(List.of(chatMessage));
 
-		ChatMessageSliceResponse response = chatHistoryService.getMessages(matchId, null, 30);
+		ChatMessageSliceResponse response = chatHistoryService.getMessages(matchId, null, null, 30);
 
 		assertThat(response.getMessages()).singleElement().satisfies(message -> {
 			assertThat(message.getSenderNickname()).isEqualTo("score-user");
+			assertThat(message.getSenderId()).isNull();
 			assertThat(message.getProfileImageUrl()).isNull();
 		});
 	}
@@ -123,7 +120,7 @@ class ChatHistoryServiceTest {
 	@Test
 	void getMessages_fails_when_size_is_less_than_one() {
 		assertThatExceptionOfType(BusinessException.class)
-			.isThrownBy(() -> chatHistoryService.getMessages(1L, null, 0))
+			.isThrownBy(() -> chatHistoryService.getMessages(1L, null, null, 0))
 			.satisfies(exception -> assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.INVALID_PARAMETER));
 		verifyNoInteractions(matchReferenceService, chatMessageRepository);
 	}
@@ -131,7 +128,7 @@ class ChatHistoryServiceTest {
 	@Test
 	void getMessages_fails_when_size_exceeds_maximum() {
 		assertThatExceptionOfType(BusinessException.class)
-			.isThrownBy(() -> chatHistoryService.getMessages(1L, null, 101))
+			.isThrownBy(() -> chatHistoryService.getMessages(1L, null, null, 101))
 			.satisfies(exception -> assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.INVALID_PARAMETER));
 		verifyNoInteractions(matchReferenceService, chatMessageRepository);
 	}

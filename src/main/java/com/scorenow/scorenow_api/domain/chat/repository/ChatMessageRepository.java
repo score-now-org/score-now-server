@@ -27,10 +27,11 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long>,
     Optional<ChatMessage> findByIdForUpdate(@Param("id") Long id);
 
 	@EntityGraph(attributePaths = "user")
-	@Query("select c from ChatMessage c where c.match.id = :matchId and c.deletedAt is null order by c.id desc")
-	List<ChatMessage> findByMatch_IdOrderByIdDesc(@Param("matchId") Long matchId, Pageable pageable);
-
-	@EntityGraph(attributePaths = "user")
-	@Query("select c from ChatMessage c where c.match.id = :matchId and c.id < :cursor and c.deletedAt is null order by c.id desc")
-	List<ChatMessage> findByMatch_IdAndIdLessThanOrderByIdDesc(@Param("matchId") Long matchId, @Param("cursor") Long cursor, Pageable pageable);
+	@Query("""
+		select m from ChatMessage m
+		where m.match.id = :matchId and m.deletedAt is null and (:cursor is null or m.id < :cursor)
+			and not exists (select 1 from UserBlock b where b.blocker.id = :viewerId and b.blocked = m.user)
+		order by m.id desc
+		""")
+	List<ChatMessage> findVisibleMessages(Long matchId, Long viewerId, Long cursor, Pageable pageable);
 }

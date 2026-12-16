@@ -86,6 +86,7 @@ class ChatMessageServiceTest {
 		assertThat(savedMessage.getMessage()).isEqualTo("hello score now");
 		assertThat(response.getChatId()).isEqualTo(100L);
 		assertThat(response.getMatchId()).isEqualTo(matchId);
+		assertThat(response.getSenderId()).isEqualTo(userId);
 		assertThat(response.getSenderNickname()).isEqualTo("score-user");
 		assertThat(response.getProfileImageUrl()).isEqualTo("https://cdn.score-now.com/profiles/10.png");
 		assertThat(response.getMessage()).isEqualTo("hello score now");

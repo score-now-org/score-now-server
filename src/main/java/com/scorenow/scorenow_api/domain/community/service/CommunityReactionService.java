@@ -32,7 +32,7 @@ public class CommunityReactionService {
 	public CommunityReactionResponse react(Long postId, Long userId, CommunityReactionRequest request) {
 		Long loginUserId = authService.requireLogin(userId);
 		User user = userReferenceService.requireActiveUser(loginUserId);
-		CommunityPost post = referenceService.requireActivePost(postId);
+		CommunityPost post = referenceService.requireVisiblePost(postId, loginUserId);
 
 		CommunityPostReaction existingReaction = reactionRepository.findByPost_IdAndUser_Id(postId, loginUserId)
 			.orElse(null);

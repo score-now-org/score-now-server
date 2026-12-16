@@ -1,12 +1,17 @@
 package com.scorenow.migrationtest;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import javax.sql.DataSource;
 
@@ -20,6 +25,16 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 import com.scorenow.scorenow_api.ScorenowApiApplication;
+import com.scorenow.scorenow_api.domain.community.entity.CommunityCategory;
+import com.scorenow.scorenow_api.domain.community.entity.CommunityPost;
+import com.scorenow.scorenow_api.domain.community.repository.CommunityPostRepository;
+import com.scorenow.scorenow_api.domain.community.service.CommunityPostQueryService;
+import com.scorenow.scorenow_api.domain.user.entity.User;
+import com.scorenow.scorenow_api.domain.user.enums.UserStatus;
+import com.scorenow.scorenow_api.domain.user.repository.UserRepository;
+import com.scorenow.scorenow_api.domain.user.service.UserBlockService;
+import com.scorenow.scorenow_api.global.exception.BusinessException;
+import com.scorenow.scorenow_api.global.exception.ErrorCode;
 
 @EnabledIfEnvironmentVariable(named = "ADMIN_MIGRATION_DISPOSABLE_MYSQL", matches = "true")
 @SpringBootTest(classes = ScorenowApiApplication.class, properties = {
@@ -57,7 +72,46 @@ class ApplicationMigrationMySqlTest {
     @Autowired DataSource dataSource;
 
     @Test
+    void concurrentBlocksCreateOneRowAndPreventViewIncrements(@Autowired UserRepository users,
+            @Autowired UserBlockService blocks, @Autowired CommunityPostRepository posts,
+            @Autowired CommunityPostQueryService queries) throws Exception {
+        User viewer = users.save(User.builder().provider("test").socialId("viewer").nickname("viewer")
+                .status(UserStatus.ACTIVE).build());
+        User author = users.save(User.builder().provider("test").socialId("author").nickname("author")
+                .status(UserStatus.ACTIVE).build());
+        Long postId = posts.save(CommunityPost.create(author, CommunityCategory.SOCCER, "title", "body")).getId();
+        var pool = Executors.newFixedThreadPool(2);
+        var start = new CyclicBarrier(2);
+        try {
+            Callable<Void> request = () -> {
+                start.await(5, TimeUnit.SECONDS);
+                blocks.block(viewer.getId(), author.getId());
+                return null;
+            };
+            var first = pool.submit(request);
+            var second = pool.submit(request);
+            first.get(15, TimeUnit.SECONDS);
+            second.get(15, TimeUnit.SECONDS);
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(blocks.getBlocks(viewer.getId(), null, 20).blocks()).hasSize(1);
+        assertThatThrownBy(() -> queries.getPostDetail(postId, viewer.getId()))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.COMMUNITY_POST_NOT_FOUND));
+        assertThat(posts.findById(postId).orElseThrow().getViewCount()).isZero();
+        blocks.unblock(viewer.getId(), author.getId());
+        queries.getPostDetail(postId, viewer.getId());
+        assertThat(posts.findById(postId).orElseThrow().getViewCount()).isOne();
+    }
+
+    @Test
     void realApplicationStartsOnFreshMySqlWithMigrationHistory() throws Exception {
+        try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement();
+             ResultSet result = statement.executeQuery("SELECT COUNT(*) FROM forbidden_words WHERE replacement = '***'")) {
+            result.next();
+            assertThat(result.getInt(1)).isPositive();
+        }
         try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement();
              ResultSet result = statement.executeQuery("SELECT COUNT(*) FROM flyway_schema_history WHERE success = 1 AND type = 'SQL'")) {
             result.next();

@@ -1,20 +1,26 @@
 package com.scorenow.scorenow_api.domain.chat.controller;
 
 import java.security.Principal;
+import java.util.HashSet;
+import java.util.Set;
 
 import org.springframework.messaging.handler.annotation.DestinationVariable;
 import org.springframework.messaging.handler.annotation.MessageExceptionHandler;
 import org.springframework.messaging.handler.annotation.MessageMapping;
 import org.springframework.messaging.handler.annotation.Payload;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.messaging.simp.user.SimpUser;
+import org.springframework.messaging.simp.user.SimpUserRegistry;
 import org.springframework.stereotype.Controller;
 
 import com.scorenow.scorenow_api.domain.chat.dto.ChatMessageRequest;
 import com.scorenow.scorenow_api.domain.chat.dto.ChatMessageResponse;
 import com.scorenow.scorenow_api.domain.chat.service.ChatMessageService;
+import com.scorenow.scorenow_api.domain.user.repository.UserBlockRepository;
 import com.scorenow.scorenow_api.global.dto.ApiResponse;
 import com.scorenow.scorenow_api.global.exception.BusinessException;
 import com.scorenow.scorenow_api.global.exception.ErrorCode;
+import com.scorenow.scorenow_api.global.websocket.interceptor.ChatBlockInterceptor;
 import com.scorenow.scorenow_api.global.websocket.principal.StompPrincipal;
 
 import lombok.RequiredArgsConstructor;
@@ -25,6 +31,8 @@ public class ChatMessageController {
 
 	private final ChatMessageService chatMessageService;
 	private final SimpMessagingTemplate messagingTemplate;
+	private final UserBlockRepository blocks;
+	private final SimpUserRegistry userRegistry;
 
 	@MessageMapping("/matches/{matchId}/chat/messages")
 	public void sendMessage(@DestinationVariable Long matchId, @Payload ChatMessageRequest request,
@@ -34,7 +42,15 @@ public class ChatMessageController {
 
 		ChatMessageResponse response = chatMessageService.createMessage(matchId, stompPrincipal.getUserId(), request);
 
-		messagingTemplate.convertAndSend("/sub/matches/" + matchId + "/chat/messages", response);
+		Set<String> excluded = new HashSet<>();
+		for (Long blockerId : blocks.findBlockerIds(stompPrincipal.getUserId())) {
+			SimpUser blocker = userRegistry.getUser(blockerId.toString());
+			if (blocker != null) {
+				blocker.getSessions().forEach(session -> excluded.add(session.getId()));
+			}
+		}
+		messagingTemplate.convertAndSend("/sub/matches/" + matchId + "/chat/messages", response,
+			ChatBlockInterceptor.excludeSessions(excluded));
 	}
 
 	@MessageExceptionHandler(BusinessException.class)
