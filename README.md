@@ -192,7 +192,11 @@ GET /api/v1/community/posts?boardType=SOCCER&sort=RECOMMENDED&cursor=101&cursorL
 - `PATCH /api/v1/auth/profile`에 `{"profileImageUrl":"https://cdn.example.com/p.jpg","bannerImageUrl":null}`을 전송합니다. 생략한 필드는 유지하고 null은 삭제합니다. 하나 이상의 필드를 보내야 하며 HTTP 또는 HTTPS URL은 2,048자까지 허용합니다. 응답은 `GET /api/v1/auth/profile`과 같습니다. 채팅 기록과 새 메시지에는 현재 프로필 사진이 표시됩니다.
 - 로그인 또는 FCM 토큰 갱신 시 `PUT /api/v1/users/me/fcm-tokens`에 `{"platform":"IOS","token":"example-token"}`을 보냅니다. 플랫폼은 `IOS` 또는 `AOS`, 토큰은 공백 없는 출력 가능한 ASCII 문자 1~512자입니다. 같은 토큰은 마지막으로 등록한 계정에만 연결됩니다.
 - 특정 기기는 `DELETE /api/v1/users/me/fcm-tokens` 요청 본문에 `{"token":"example-token"}`을 보내 해제합니다. 로그아웃·탈퇴 시 해당 계정의 모든 기기 토큰이 해제됩니다.
-- 관리자 플랫폼 발송은 기존 `ios`·`aos` 토픽을 사용합니다. 기기 토큰 등록만으로 관심경기 알림이 발송되지는 않습니다.
+- 관리자 플랫폼 발송은 기존 `ios`·`aos` 토픽을 사용합니다. 관심경기 알림은 해당 경기를 등록한 활성 회원의 기기 토큰으로만 발송합니다.
+
+### 관심경기 연동
+
+로그인 후 `PUT /api/v1/users/me/favorite-matches/{matchId}`로 등록하고 `DELETE`로 해제합니다. 관심경기 탭과 더보기 메뉴는 `GET /api/v1/users/me/favorite-matches`를 함께 사용합니다. [관심경기 앱 연동 가이드](FAVORITE_MATCH_APP_GUIDE.md)에 별표 표시, 목록 페이지 처리, 알림 수신 방법을 정리했습니다.
 
 ---
 
