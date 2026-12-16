@@ -1,6 +1,7 @@
 package com.scorenow.scorenow_api.domain.user.repository;
 
 import java.util.List;
+import java.util.Set;
 
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -24,6 +25,6 @@ public interface UserBlockRepository extends JpaRepository<UserBlock, Long> {
 		""")
 	List<UserBlock> findBlocks(Long blockerId, Long cursor, Pageable pageable);
 
-	@Query("select b.blocker.id from UserBlock b where b.blocked.id = :senderId")
-	List<Long> findBlockerIds(Long senderId);
+	@Query("select b.blocker.id from UserBlock b where b.blocked.id = :senderId and b.blocker.id in :viewerIds")
+	Set<Long> findBlockerIds(Long senderId, Set<Long> viewerIds);
 }

@@ -30,7 +30,7 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long>,
 	@Query("""
 		select m from ChatMessage m
 		where m.match.id = :matchId and m.deletedAt is null and (:cursor is null or m.id < :cursor)
-			and not exists (select 1 from UserBlock b where b.blocker.id = :viewerId and b.blocked = m.user)
+			and (:viewerId is null or not exists (select 1 from UserBlock b where b.blocker.id = :viewerId and b.blocked = m.user))
 		order by m.id desc
 		""")
 	List<ChatMessage> findVisibleMessages(Long matchId, Long viewerId, Long cursor, Pageable pageable);

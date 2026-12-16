@@ -27,15 +27,19 @@ public class UserBlockService {
 			throw new BusinessException(ErrorCode.SELF_BLOCK_NOT_ALLOWED);
 		}
 
-		// 같은 회원의 동시 요청도 중복 차단 없이 성공하도록 조회와 생성을 직렬화한다.
-		User blocker = users.findByIdForUpdate(userId)
-			.orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
+		// 상호 차단 때도 두 외래 키의 잠금 순서가 같아야 교착이 발생하지 않는다.
+		boolean blockerFirst = userId < targetId;
+		User first = lockUser(Math.min(userId, targetId));
+		User second = lockUser(Math.max(userId, targetId));
 		if (blocks.existsByBlocker_IdAndBlocked_Id(userId, targetId)) {
 			return;
 		}
-		User target = users.findById(targetId)
+		blocks.save(blockerFirst ? new UserBlock(first, second) : new UserBlock(second, first));
+	}
+
+	private User lockUser(Long id) {
+		return users.findByIdForUpdate(id)
 			.orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
-		blocks.save(new UserBlock(blocker, target));
 	}
 
 	@Transactional

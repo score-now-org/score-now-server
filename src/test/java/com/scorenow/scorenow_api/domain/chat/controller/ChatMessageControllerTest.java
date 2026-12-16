@@ -18,13 +18,11 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
-import org.springframework.messaging.simp.user.SimpUserRegistry;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import com.scorenow.scorenow_api.domain.chat.dto.ChatMessageRequest;
 import com.scorenow.scorenow_api.domain.chat.dto.ChatMessageResponse;
 import com.scorenow.scorenow_api.domain.chat.service.ChatMessageService;
-import com.scorenow.scorenow_api.domain.user.repository.UserBlockRepository;
 import com.scorenow.scorenow_api.global.dto.ApiResponse;
 import com.scorenow.scorenow_api.global.exception.BusinessException;
 import com.scorenow.scorenow_api.global.exception.ErrorCode;
@@ -38,12 +36,6 @@ class ChatMessageControllerTest {
 
 	@Mock
 	private SimpMessagingTemplate messagingTemplate;
-
-	@Mock
-	private UserBlockRepository blocks;
-
-	@Mock
-	private SimpUserRegistry userRegistry;
 
 	@InjectMocks
 	private ChatMessageController chatMessageController;

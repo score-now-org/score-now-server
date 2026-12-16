@@ -128,6 +128,12 @@ class UserContentApiTest {
 		mvc.perform(get(POSTS + "/{id}", visible.getId()).header("Authorization", bearer(author)))
 			.andExpect(status().isOk());
 		mvc.perform(get(POSTS)).andExpect(jsonPath("$.data.posts.length()").value(3));
+		for (String sort : new String[]{"LATEST", "RECOMMENDED"}) {
+			mvc.perform(get(POSTS + "/{id}/comments?sort={sort}", visible.getId(), sort))
+				.andExpect(jsonPath("$.data.comments.length()").value(2));
+		}
+		mvc.perform(get("/api/v1/chat/{id}/history", match.getId()))
+			.andExpect(jsonPath("$.data.messages.length()").value(2));
 		mvc.perform(delete(BLOCK, author.getId()).header("Authorization", auth)).andExpect(status().isOk());
 		mvc.perform(delete(BLOCK, author.getId()).header("Authorization", auth)).andExpect(status().isOk());
 		mvc.perform(get(POSTS + "/{id}", hidden.getId()).header("Authorization", auth))

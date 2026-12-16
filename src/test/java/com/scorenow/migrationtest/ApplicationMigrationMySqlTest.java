@@ -80,8 +80,8 @@ class ApplicationMigrationMySqlTest {
         User author = users.save(User.builder().provider("test").socialId("author").nickname("author")
                 .status(UserStatus.ACTIVE).build());
         Long postId = posts.save(CommunityPost.create(author, CommunityCategory.SOCCER, "title", "body")).getId();
-        var pool = Executors.newFixedThreadPool(2);
-        var start = new CyclicBarrier(2);
+        var pool = Executors.newFixedThreadPool(3);
+        var start = new CyclicBarrier(3);
         try {
             Callable<Void> request = () -> {
                 start.await(5, TimeUnit.SECONDS);
@@ -90,12 +90,21 @@ class ApplicationMigrationMySqlTest {
             };
             var first = pool.submit(request);
             var second = pool.submit(request);
+            var reverse = pool.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                blocks.block(author.getId(), viewer.getId());
+                return null;
+            });
             first.get(15, TimeUnit.SECONDS);
             second.get(15, TimeUnit.SECONDS);
+            reverse.get(15, TimeUnit.SECONDS);
         } finally {
             pool.shutdownNow();
         }
-        assertThat(blocks.getBlocks(viewer.getId(), null, 20).blocks()).hasSize(1);
+        assertThat(blocks.getBlocks(viewer.getId(), null, 20).blocks())
+                .extracting(block -> block.userId()).containsExactly(author.getId());
+        assertThat(blocks.getBlocks(author.getId(), null, 20).blocks())
+                .extracting(block -> block.userId()).containsExactly(viewer.getId());
         assertThatThrownBy(() -> queries.getPostDetail(postId, viewer.getId()))
                 .isInstanceOfSatisfying(BusinessException.class,
                         e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.COMMUNITY_POST_NOT_FOUND));
