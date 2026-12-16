@@ -72,7 +72,7 @@ class CommunityNicknameIntegrationTest {
         authService.registerNickname(authorId, new RegisterNicknameRequestDto(null, null, "바뀐닉네임"));
         em.flush(); em.clear();
         assertThat(posts.getPostDetail(postId, null).getAuthorNickname()).isEqualTo("바뀐닉네임");
-        assertThat(posts.getPosts(CommunityBoardType.ALL, CommunityPostSort.LATEST, null, null, 20).getPosts())
+        assertThat(posts.getPosts(null, CommunityBoardType.ALL, CommunityPostSort.LATEST, null, null, 20).getPosts())
             .extracting("authorNickname").containsExactly("바뀐닉네임");
         assertThat(posts.getMyPosts(authorId, null, 20).getPosts())
             .extracting("authorNickname").containsExactly("바뀐닉네임");
@@ -100,10 +100,10 @@ class CommunityNicknameIntegrationTest {
         for (int query = 0; query < 4; query++) {
             em.clear();
             List<CommunityComment> result = switch (query) {
-                case 0 -> commentRepository.findByPost_IdAndStatusOrderByIdDesc(postId, CommunityCommentStatus.ACTIVE, pageable);
-                case 1 -> commentRepository.findByPost_IdAndStatusAndIdLessThanOrderByIdDesc(postId, CommunityCommentStatus.ACTIVE, commentId + 1, pageable);
-                case 2 -> commentRepository.findRecommendedComments(postId, CommunityCommentStatus.ACTIVE, pageable);
-                default -> commentRepository.findRecommendedCommentsAfter(postId, CommunityCommentStatus.ACTIVE, 1, commentId, pageable);
+                case 0 -> commentRepository.findLatestComments(postId, CommunityCommentStatus.ACTIVE, null, null, pageable);
+                case 1 -> commentRepository.findLatestComments(postId, CommunityCommentStatus.ACTIVE, null, commentId + 1, pageable);
+                case 2 -> commentRepository.findRecommendedComments(postId, CommunityCommentStatus.ACTIVE, null, null, null, pageable);
+                default -> commentRepository.findRecommendedComments(postId, CommunityCommentStatus.ACTIVE, null, 1L, commentId, pageable);
             };
             assertThat(result).hasSize(1);
             assertThat(em.getEntityManagerFactory().getPersistenceUnitUtil().isLoaded(result.get(0), "author")).isTrue();

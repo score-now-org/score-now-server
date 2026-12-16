@@ -47,7 +47,7 @@ public class CommunityPostQueryService {
 	private final CommunityAuthService authService;
 
 	@Transactional(readOnly = true)
-	public CommunityPostSliceResponse getPosts(CommunityBoardType boardType, CommunityPostSort sort, Long cursor,
+	public CommunityPostSliceResponse getPosts(Long viewerId, CommunityBoardType boardType, CommunityPostSort sort, Long cursor,
 		Long cursorLikeCount, int size) {
 		int normalizedSize = normalizeSize(size);
 		CommunityBoardType normalizedBoardType = boardType == null ? CommunityBoardType.ALL : boardType;
@@ -58,11 +58,11 @@ public class CommunityPostQueryService {
 		}
 
 		if (normalizedBoardType.isPopular()) {
-			return createSlice(getPopularPosts(normalizedSort, cursor, cursorLikeCount, normalizedSize + 1),
+			return createSlice(getPopularPosts(viewerId, normalizedSort, cursor, cursorLikeCount, normalizedSize + 1),
 				normalizedSize, normalizedSort);
 		}
 
-		List<CommunityPost> posts = postRepository.searchActivePosts(normalizedBoardType, normalizedSort, cursor,
+		List<CommunityPost> posts = postRepository.searchActivePosts(viewerId, normalizedBoardType, normalizedSort, cursor,
 			cursorLikeCount, normalizedSize + 1);
 		return createSlice(posts, normalizedSize, normalizedSort);
 	}
@@ -77,20 +77,20 @@ public class CommunityPostQueryService {
 	}
 
 	@Transactional(readOnly = true)
-	public List<CommunityPostListResponse> getPopularRollingPosts(Integer size) {
+	public List<CommunityPostListResponse> getPopularRollingPosts(Long viewerId, Integer size) {
 		int normalizedSize = normalizePopularSize(size, POPULAR_ROLLING_MAX_SIZE);
-		return toListResponses(getPopularPosts(CommunityPostSort.LATEST, null, null, normalizedSize));
+		return toListResponses(getPopularPosts(viewerId, CommunityPostSort.LATEST, null, null, normalizedSize));
 	}
 
 	@Transactional(readOnly = true)
-	public List<CommunityPostListResponse> getPopularTopPosts(Integer size) {
+	public List<CommunityPostListResponse> getPopularTopPosts(Long viewerId, Integer size) {
 		int normalizedSize = normalizePopularSize(size, POPULAR_TOP_MAX_SIZE);
-		return toListResponses(getPopularPosts(CommunityPostSort.LATEST, null, null, normalizedSize));
+		return toListResponses(getPopularPosts(viewerId, CommunityPostSort.LATEST, null, null, normalizedSize));
 	}
 
 	@Transactional
 	public CommunityPostDetailResponse getPostDetail(Long postId, Long userId) {
-		int updatedRows = postRepository.increaseViewCount(postId, CommunityPostStatus.ACTIVE);
+		int updatedRows = postRepository.increaseViewCount(postId, CommunityPostStatus.ACTIVE, userId);
 		if (updatedRows == 0) {
 			throw new BusinessException(ErrorCode.COMMUNITY_POST_NOT_FOUND);
 		}
@@ -140,15 +140,15 @@ public class CommunityPostQueryService {
 		return Set.copyOf(imageRepository.findPostIdsWithImages(postIds));
 	}
 
-	private List<CommunityPost> getPopularPosts(CommunityPostSort sort, Long cursor, Long cursorLikeCount, int limit) {
+	private List<CommunityPost> getPopularPosts(Long viewerId, CommunityPostSort sort, Long cursor, Long cursorLikeCount, int limit) {
 		LocalDateTime now = LocalDateTime.now();
-		List<CommunityPost> candidates = postRepository.findPopularCandidates(now.minusHours(24), POPULAR_CANDIDATE_LIMIT);
+		List<CommunityPost> candidates = postRepository.findPopularCandidates(viewerId, now.minusHours(24), POPULAR_CANDIDATE_LIMIT);
 
 		if (candidates.size() < limit) {
 			Map<Long, CommunityPost> merged = candidates.stream()
 				.collect(Collectors.toMap(CommunityPost::getId, Function.identity(), (left, right) -> left,
 					LinkedHashMap::new));
-			postRepository.findPopularCandidates(now.minusDays(7), POPULAR_CANDIDATE_LIMIT)
+			postRepository.findPopularCandidates(viewerId, now.minusDays(7), POPULAR_CANDIDATE_LIMIT)
 				.forEach(post -> merged.putIfAbsent(post.getId(), post));
 			candidates = List.copyOf(merged.values());
 		}

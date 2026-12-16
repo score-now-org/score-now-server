@@ -20,6 +20,9 @@ public class ChatMessageResponse {
 	@Schema(description = "경기 ID", example = "1")
 	private Long matchId;
 
+	@Schema(description = "작성자 회원 ID. 회원이 삭제된 경우 null", example = "10", nullable = true)
+	private Long senderId;
+
 	@Schema(description = "작성자 닉네임", example = "고도리밀장빼기")
 	private String senderNickname;
 
@@ -39,6 +42,7 @@ public class ChatMessageResponse {
 		return ChatMessageResponse.builder()
 			.chatId(chatMessage.getId())
 			.matchId(matchId)
+			.senderId(chatMessage.getUserId())
 			.senderNickname(chatMessage.getSenderNickname())
 			.profileImageUrl(user != null ? user.getProfileImageUrl() : null)
 			.message(chatMessage.getMessage())

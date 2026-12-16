@@ -13,7 +13,7 @@ import lombok.experimental.SuperBuilder;
 @AllArgsConstructor
 public class MemberBasicInfoResponseDto extends MemberListResponseDto {
     private String name;
-
+    private String bannerImageUrl;
 
     public static MemberBasicInfoResponseDto from(User user) {
         return MemberBasicInfoResponseDto.builder()
@@ -34,6 +34,7 @@ public class MemberBasicInfoResponseDto extends MemberListResponseDto {
                 .banExpiresAt(user.getBanExpiresAt() == null ? null : user.getBanExpiresAt().toInstant(ZoneOffset.UTC))
                 //자식클래스 빌드
                 .profileImageUrl(user.getProfileImageUrl())
+                .bannerImageUrl(user.getBannerImageUrl())
                 .name(user.getName())
                 .socialId(user.getSocialId())
                 .build();

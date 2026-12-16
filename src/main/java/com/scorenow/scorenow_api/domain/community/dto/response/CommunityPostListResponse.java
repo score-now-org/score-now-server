@@ -16,6 +16,7 @@ public class CommunityPostListResponse {
 	private CommunityCategory category;
 	private String categoryName;
 	private String title;
+	private Long authorId;
 	private String authorNickname;
 	private boolean hasImages;
 	private long viewCount;
@@ -29,6 +30,7 @@ public class CommunityPostListResponse {
 			.category(post.getCategory())
 			.categoryName(post.getCategory().getDisplayName())
 			.title(post.getTitle())
+			.authorId(post.getAuthor().getId())
 			.authorNickname(post.getCurrentAuthorNickname())
 			.hasImages(hasImages)
 			.viewCount(post.getViewCount())

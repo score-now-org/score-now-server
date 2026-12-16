@@ -15,6 +15,7 @@ import com.scorenow.scorenow_api.domain.chat.service.ChatMessageService;
 import com.scorenow.scorenow_api.global.dto.ApiResponse;
 import com.scorenow.scorenow_api.global.exception.BusinessException;
 import com.scorenow.scorenow_api.global.exception.ErrorCode;
+import com.scorenow.scorenow_api.global.websocket.ChatSubscriptionRegistry;
 import com.scorenow.scorenow_api.global.websocket.principal.StompPrincipal;
 
 import lombok.RequiredArgsConstructor;
@@ -34,7 +35,8 @@ public class ChatMessageController {
 
 		ChatMessageResponse response = chatMessageService.createMessage(matchId, stompPrincipal.getUserId(), request);
 
-		messagingTemplate.convertAndSend("/sub/matches/" + matchId + "/chat/messages", response);
+		messagingTemplate.convertAndSend("/sub/matches/" + matchId + "/chat/messages", response,
+			ChatSubscriptionRegistry.senderHeaders(stompPrincipal.getUserId()));
 	}
 
 	@MessageExceptionHandler(BusinessException.class)

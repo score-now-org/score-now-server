@@ -2,6 +2,7 @@ package com.scorenow.scorenow_api.domain.chat.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
@@ -58,7 +59,7 @@ class ChatMessageControllerTest {
 		chatMessageController.sendMessage(matchId, request, new StompPrincipal(userId));
 
 		then(messagingTemplate).should()
-			.convertAndSend("/sub/matches/" + matchId + "/chat/messages", response);
+			.convertAndSend(eq("/sub/matches/" + matchId + "/chat/messages"), eq(response), anyMap());
 	}
 
 	@Test
