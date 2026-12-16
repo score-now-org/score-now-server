@@ -42,6 +42,7 @@ import com.scorenow.scorenow_api.global.config.LeagueMigrations;
 import com.zaxxer.hikari.HikariDataSource;
 
 import com.scorenow.scorenow_api.global.config.UserContentMigrations;
+import com.scorenow.scorenow_api.global.config.FavoriteMatchMigrations;
 import db.migration.SchemaMigration;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -74,6 +75,22 @@ class DatabaseMigrationMySqlTest {
              Statement statement = connection.createStatement()) {
             statement.execute("DROP DATABASE `" + schema + "`");
         }
+    }
+
+    @Test
+    void favoriteMatchesKeepOneRowPerAccountAndCleanUpOnDeletion() throws Exception {
+        createCoreTables();
+        execute("CREATE TABLE matches (id BIGINT PRIMARY KEY)");
+        execute("INSERT INTO users (id) VALUES (1), (2)");
+        execute("INSERT INTO matches (id) VALUES (42)");
+        run(flyway(new FavoriteMatchMigrations.V20261216_02__FavoriteMatches()));
+        execute("INSERT INTO user_favorite_matches (user_id, match_id) VALUES (1, 42), (2, 42)");
+        assertThrows(java.sql.SQLIntegrityConstraintViolationException.class,
+                () -> execute("INSERT INTO user_favorite_matches (user_id, match_id) VALUES (1, 42)"));
+        execute("DELETE FROM users WHERE id = 1");
+        assertThat(scalar("SELECT COUNT(*) FROM user_favorite_matches")).isOne();
+        execute("DELETE FROM matches WHERE id = 42");
+        assertThat(scalar("SELECT COUNT(*) FROM user_favorite_matches")).isZero();
     }
 
     @Test
