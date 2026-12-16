@@ -9,17 +9,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
-import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.test.context.transaction.TestTransaction;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
@@ -41,6 +40,7 @@ import com.scorenow.scorenow_api.domain.match.realtime.MatchRealtimeEventPublish
 import com.scorenow.scorenow_api.domain.match.repository.MatchDetailRepository;
 import com.scorenow.scorenow_api.domain.odds.service.MatchOddsAppQueryService;
 import com.scorenow.scorenow_api.domain.push.enums.PushPlatform;
+import com.scorenow.scorenow_api.domain.push.service.FavoriteMatchPushExecutor;
 import com.scorenow.scorenow_api.domain.sport.entity.Sport;
 import com.scorenow.scorenow_api.domain.sport.model.SportCode;
 import com.scorenow.scorenow_api.domain.team.entity.Team;
@@ -65,7 +65,7 @@ class FavoriteMatchApiTest {
 	@Autowired FavoriteMatchService favorites;
 	@Autowired MatchRealtimeEventPublisher events;
 	@Autowired TransactionTemplate tx;
-	@Autowired @Qualifier("favoriteMatchPushExecutor") ThreadPoolTaskExecutor executor;
+	@Autowired FavoriteMatchPushExecutor executor;
 	@MockBean FirebaseApp firebaseApp;
 	@MockBean FirebaseMessaging messaging;
 	@MockBean MatchDetailRepository details;
@@ -202,7 +202,9 @@ class FavoriteMatchApiTest {
 	}
 
 	private void awaitDispatch() throws Exception {
-		executor.submit(() -> {}).get(10, TimeUnit.SECONDS);
+		for (Match match : List.of(first, second)) {
+			CompletableFuture.runAsync(() -> {}, executor.forMatch(match.getId())).get(10, TimeUnit.SECONDS);
+		}
 	}
 
 	private void add(User user, Match match) throws Exception {

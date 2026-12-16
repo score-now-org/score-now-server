@@ -39,71 +39,58 @@ public class TeamStandingLookupService {
 
     public Map<LeagueTeamKey, List<TeamStandingSummary>> getTeamStandings(Map<Long, Set<Long>> teamIdsByLeague, LocalDate date) {
 
-        if (teamIdsByLeague.isEmpty()) {
-            return Map.of();
+        return getTeamStandingsByDate(Map.of(date, teamIdsByLeague)).getOrDefault(date, Map.of());
+    }
+
+    public Map<LocalDate, Map<LeagueTeamKey, List<TeamStandingSummary>>> getTeamStandingsByDate(
+            Map<LocalDate, Map<Long, Set<Long>>> teamsByDate) {
+        var datesBySeason = findDatesBySeason(teamsByDate);
+        if (datesBySeason.isEmpty()) return Map.of();
+
+        var standings = leagueSeasonStandingsRepository.findAllByLeagueSeasonIds(List.copyOf(datesBySeason.keySet()))
+                .stream().filter(row -> row.getStandingsType() == LeagueSeasonStandingsType.EXTERNAL_DATA).toList();
+        var datesByStanding = standings.stream().collect(Collectors.toMap(
+                LeagueSeasonStandings::getId, row -> datesBySeason.get(row.getLeagueSeasonId())));
+
+        // 같은 팀의 순위도 시즌마다 다르므로 순위표별로 보존하고, 팀 ID만 일괄 변환한다.
+        Map<Long, Map<ExternalTeamStandingKey, List<TeamStandingSummary>>> extracted = new HashMap<>();
+        for (var document : findStandingsDocuments(standings)) {
+            extracted.put(document.getLeagueSeasonStandingsId(),
+                    teamStandingExtractorRegistry.extract(document, getVisibleGroupMappings(document)));
         }
+        var externalKeys = extracted.values().stream().flatMap(table -> table.keySet().stream()).collect(Collectors.toSet());
+        var internalIds = findInternalTeamIdsByExternalKey(externalKeys);
 
-        // 각 경기의 리그 정보와 경기 시작일을 활용하여 LeagueSeason 을 조회한다.
-        List<LeagueSeason> leagueSeasons = findLeagueSeasons(teamIdsByLeague.keySet(), date);
-
-        // LeagueSeason 을 바탕으로 관리 타입이 EXTERNAL_DATA 인 LeagueSeasonStandings 를 조회한다.
-        List<LeagueSeasonStandings> leagueSeasonStandings = findLeagueSeasonStandings(leagueSeasons);
-
-        // 순위 정보를 조회한다.
-        List<LeagueSeasonStandingsDataDocument> leagueSeasonStandingsDataDocuments = findStandingsDocuments(leagueSeasonStandings);
-
-        Map<ExternalTeamStandingKey, List<TeamStandingSummary>> standingsByExternalTeamKey = new HashMap<>();
-
-        for (LeagueSeasonStandingsDataDocument document : leagueSeasonStandingsDataDocuments) {
-            // 순위 정보에서 visibleInMatchList=true 인 그룹만 별도 추출
-            Map<String, GroupMapping> groupMappings = getVisibleGroupMappings(document);
-
-            // visibleInMatchList=true 인 그룹에 대해서 순위 정보들을 추출
-            standingsByExternalTeamKey.putAll(teamStandingExtractorRegistry.extract(document, groupMappings));
-        }
-
-        // 외부 팀 키를 내부 팀 ID로 한 번에 변환한다.
-        // 반환값을 평면 Map으로 만들어 아래 매칭 로직이 중첩 Map 구조를 알 필요가 없도록 한다.
-        Map<ExternalTeamStandingKey, Long> internalTeamIdsByExternalKey = findInternalTeamIdsByExternalKey(
-                standingsByExternalTeamKey.keySet());
-
-        // 추출한 순위 중 실제 조회된 경기에 참가하는 팀만 내부 팀 ID와 매칭한다.
-        Map<LeagueTeamKey, List<TeamStandingSummary>> standingsByLeagueTeamKey = new HashMap<>();
-
-        for (Map.Entry<ExternalTeamStandingKey, List<TeamStandingSummary>> entry : standingsByExternalTeamKey.entrySet()) {
-            ExternalTeamStandingKey externalKey = entry.getKey();
-            Long internalTeamId = internalTeamIdsByExternalKey.get(externalKey);
-
-            if (internalTeamId == null
-                    || !teamIdsByLeague.getOrDefault(externalKey.getLeagueId(), Set.of()).contains(internalTeamId)) {
-                continue;
+        Map<LocalDate, Map<LeagueTeamKey, List<TeamStandingSummary>>> result = new HashMap<>();
+        extracted.forEach((standingId, table) -> table.forEach((key, summaries) -> {
+            Long teamId = internalIds.get(key);
+            if (teamId == null) return;
+            for (LocalDate date : datesByStanding.get(standingId)) {
+                if (teamsByDate.get(date).getOrDefault(key.getLeagueId(), Set.of()).contains(teamId)) {
+                    result.computeIfAbsent(date, ignored -> new HashMap<>())
+                            .put(new LeagueTeamKey(key.getLeagueId(), teamId), sortByGroupOrder(summaries));
+                }
             }
-
-            standingsByLeagueTeamKey.put(
-                    new LeagueTeamKey(externalKey.getLeagueId(), internalTeamId),
-                    sortByGroupOrder(entry.getValue()));
-        }
-
-        return standingsByLeagueTeamKey;
+        }));
+        return result;
     }
 
-    private List<LeagueSeasonStandings> findLeagueSeasonStandings(List<LeagueSeason> leagueSeasons) {
-        List<Long> leagueSeasonIds = leagueSeasons.stream()
-                .map(LeagueSeason::getId)
-                .toList();
+    private Map<Long, List<LocalDate>> findDatesBySeason(Map<LocalDate, Map<Long, Set<Long>>> teamsByDate) {
+        Map<Long, List<LocalDate>> datesByLeague = new HashMap<>();
+        teamsByDate.forEach((date, teams) -> teams.keySet().forEach(leagueId ->
+                datesByLeague.computeIfAbsent(leagueId, ignored -> new ArrayList<>()).add(date)));
+        if (datesByLeague.isEmpty()) return Map.of();
 
-        if (leagueSeasonIds.isEmpty()) {
-            return List.of();
+        var seasons = leagueSeasonRepository.findOverlappingSeasons(datesByLeague.keySet(),
+                Collections.min(teamsByDate.keySet()), Collections.max(teamsByDate.keySet()));
+        Map<Long, List<LocalDate>> datesBySeason = new LinkedHashMap<>();
+        for (LeagueSeason season : seasons) {
+            var dates = datesByLeague.get(season.getLeagueId()).stream()
+                    .filter(date -> !date.isBefore(season.getSeasonStartAt()) && !date.isAfter(season.getSeasonEndAt()))
+                    .toList();
+            if (!dates.isEmpty()) datesBySeason.put(season.getId(), dates);
         }
-
-        return leagueSeasonStandingsRepository.findAllByLeagueSeasonIds(leagueSeasonIds)
-                .stream()
-                .filter(lss -> lss.getStandingsType() == LeagueSeasonStandingsType.EXTERNAL_DATA)
-                .toList();
-    }
-
-    private List<LeagueSeason> findLeagueSeasons(Collection<Long> leagueIds, LocalDate date) {
-        return leagueSeasonRepository.findAllByLeagueIdAndDate(leagueIds, date);
+        return datesBySeason;
     }
 
     private List<LeagueSeasonStandingsDataDocument> findStandingsDocuments(List<LeagueSeasonStandings> leagueSeasonStandings) {

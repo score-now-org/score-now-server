@@ -291,9 +291,7 @@ public class MatchAppQueryService {
         }
 
         // 날짜에 따라 같은 리그의 시즌이 달라질 수 있다.
-        Map<LocalDate, Map<LeagueTeamKey, List<TeamStandingSummary>>> standingsByDate = new HashMap<>();
-        teamsByDate.forEach((date, teams) ->
-                standingsByDate.put(date, teamStandingLookupService.getTeamStandings(teams, date)));
+        var standingsByDate = teamStandingLookupService.getTeamStandingsByDate(teamsByDate);
 
         // 리그 정보를 최상위로 두고, 각 리그 하위에 경기 목록을 반환
         return matchesByLeague.values().stream()
@@ -301,7 +299,7 @@ public class MatchAppQueryService {
                     List<MatchAppItemResponse> appMatches = leagueMatches.stream()
                             .map(match -> {
                                 MatchDetailDocument matchDetail = matchDetailById.get(match.getId());
-                                var teamStandings = standingsByDate.get(match.getStartAt().toLocalDate());
+                                var teamStandings = standingsByDate.getOrDefault(match.getStartAt().toLocalDate(), Map.of());
 
                                 return MatchAppItemResponse.from(
                                         match,

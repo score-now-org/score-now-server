@@ -857,7 +857,8 @@ class MatchAppQueryServiceTest {
             teamIdsByLeague.computeIfAbsent(match.getLeagueId(), ignored -> new java.util.HashSet<>())
                     .addAll(Set.of(match.getHomeId(), match.getAwayId()));
         }
-        given(teamStandingLookupService.getTeamStandings(teamIdsByLeague, date)).willReturn(teamStandings);
+        given(teamStandingLookupService.getTeamStandingsByDate(Map.of(date, teamIdsByLeague)))
+                .willReturn(Map.of(date, teamStandings));
     }
 
     private void givenMatchResponseData(Match... matches) {

@@ -3,7 +3,6 @@ package com.scorenow.scorenow_api.domain.push.service;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.springframework.core.task.TaskExecutor;
 import org.springframework.core.task.TaskRejectedException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.transaction.event.TransactionPhase;
@@ -33,7 +32,7 @@ import lombok.extern.slf4j.Slf4j;
 @RequiredArgsConstructor
 public class FavoriteMatchPushListener {
 	private static final int BATCH_SIZE = 500;
-	private final TaskExecutor executor;
+	private final FavoriteMatchPushExecutor executor;
 	private final FavoriteMatchRepository favorites;
 	private final UserFcmTokenRepository tokens;
 	private final FirebaseMessaging messaging;
@@ -44,7 +43,7 @@ public class FavoriteMatchPushListener {
 		String body = notificationBody(event.getData());
 		if (!StringUtils.hasText(body)) return;
 		try {
-			executor.execute(() -> {
+			executor.forMatch(event.getMatchId()).execute(() -> {
 				try {
 					dispatch(event, body);
 				} catch (RuntimeException ex) {
@@ -59,12 +58,13 @@ public class FavoriteMatchPushListener {
 
 	private void dispatch(MatchRealtimeEvent<?> event, String body) {
 		Long matchId = event.getMatchId();
+		var match = favorites.findVisibleMatch(matchId, MatchAppStatusGroup.allStatuses()).orElse(null);
+		if (match == null) return;
+
 		var page = PageRequest.of(0, BATCH_SIZE);
 		List<String> batch = favorites.findRecipientTokens(matchId, UserStatus.ACTIVE, null, page);
 		if (batch.isEmpty()) return;
 
-		var match = favorites.findVisibleMatch(matchId, MatchAppStatusGroup.allStatuses()).orElse(null);
-		if (match == null) return;
 		String title = match.getHomeTeam().resolveTeamName() + " vs " + match.getAwayTeam().resolveTeamName();
 		Notification notification = Notification.builder().setTitle(truncate(title, 100))
 			.setBody(truncate(body, 240)).build();

@@ -32,6 +32,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 @ExtendWith(MockitoExtension.class)
 class TeamStandingLookupServiceTest {
@@ -57,8 +58,7 @@ class TeamStandingLookupServiceTest {
     @Test
     void 외부_팀_매핑을_일괄_조회하고_경기_참가팀의_순위만_그룹_노출순서대로_반환한다() {
         LocalDate date = LocalDate.of(2026, 6, 2);
-        LeagueSeason leagueSeason = org.mockito.Mockito.mock(LeagueSeason.class);
-        given(leagueSeason.getId()).willReturn(100L);
+        LeagueSeason leagueSeason = season(100L, date, date);
 
         LeagueSeasonStandings leagueSeasonStandings = LeagueSeasonStandings.builder()
                 .id(200L)
@@ -78,7 +78,7 @@ class TeamStandingLookupServiceTest {
         ExternalTeamStandingKey requestedTeamKey = new ExternalTeamStandingKey(2L, DataOrigin.BETS, "external-10");
         ExternalTeamStandingKey unrelatedTeamKey = new ExternalTeamStandingKey(2L, DataOrigin.BETS, "external-30");
 
-        given(leagueSeasonRepository.findAllByLeagueIdAndDate(Set.of(2L), date))
+        given(leagueSeasonRepository.findOverlappingSeasons(Set.of(2L), date, date))
                 .willReturn(List.of(leagueSeason));
         given(leagueSeasonStandingsRepository.findAllByLeagueSeasonIds(List.of(100L)))
                 .willReturn(List.of(leagueSeasonStandings));
@@ -111,6 +111,53 @@ class TeamStandingLookupServiceTest {
                 Set.of("external-10", "external-30"));
         verify(teamExternalMappingRepository, never())
                 .findByProviderAndApiTeamId(eq(DataOrigin.BETS), org.mockito.ArgumentMatchers.anyString());
+    }
+
+    @Test
+    void 여러_날짜의_순위를_일괄_조회하고_시즌_경계에서_같은_팀의_순위를_구분한다() {
+        LocalDate lastDay = LocalDate.of(2026, 12, 31);
+        LocalDate nextDay = lastDay.plusDays(1);
+        LocalDate followingDay = nextDay.plusDays(1);
+        given(leagueSeasonRepository.findOverlappingSeasons(Set.of(2L), lastDay, followingDay))
+                .willReturn(List.of(season(100L, lastDay.minusMonths(3), lastDay),
+                        season(101L, nextDay, nextDay.plusMonths(3))));
+        given(leagueSeasonStandingsRepository.findAllByLeagueSeasonIds(List.of(100L, 101L))).willReturn(List.of(
+                LeagueSeasonStandings.builder().id(200L).leagueSeasonId(100L)
+                        .standingsType(LeagueSeasonStandingsType.EXTERNAL_DATA).build(),
+                LeagueSeasonStandings.builder().id(201L).leagueSeasonId(101L)
+                        .standingsType(LeagueSeasonStandingsType.EXTERNAL_DATA).build()));
+        var oldTable = LeagueSeasonStandingsDataDocument.builder().leagueSeasonStandingsId(200L).build();
+        var newTable = LeagueSeasonStandingsDataDocument.builder().leagueSeasonStandingsId(201L).build();
+        given(leagueSeasonStandingsMongoRepository.findAllByLeagueSeasonStandingsIdIn(List.of(200L, 201L)))
+                .willReturn(List.of(newTable, oldTable));
+        var key = new ExternalTeamStandingKey(2L, DataOrigin.BETS, "team");
+        given(teamStandingExtractorRegistry.extract(eq(oldTable), anyMap()))
+                .willReturn(Map.of(key, List.of(new TeamStandingSummary("전체", 1, 5))));
+        given(teamStandingExtractorRegistry.extract(eq(newTable), anyMap()))
+                .willReturn(Map.of(key, List.of(new TeamStandingSummary("전체", 1, 2))));
+        given(teamExternalMappingRepository.findAllByProviderAndApiTeamIdIn(DataOrigin.BETS, Set.of("team")))
+                .willReturn(List.of(TeamExternalMapping.of(DataOrigin.BETS, "team", 10L)));
+
+        var teams = Map.of(2L, Set.of(10L));
+        var result = teamStandingLookupService.getTeamStandingsByDate(
+                Map.of(lastDay, teams, nextDay, teams, followingDay, teams));
+
+        var internal = new LeagueTeamKey(2L, 10L);
+        assertThat(result.get(lastDay).get(internal).get(0).getRank()).isEqualTo(5);
+        assertThat(result.get(nextDay).get(internal).get(0).getRank()).isEqualTo(2);
+        assertThat(result.get(followingDay).get(internal).get(0).getRank()).isEqualTo(2);
+        verify(leagueSeasonRepository).findOverlappingSeasons(Set.of(2L), lastDay, followingDay);
+        verify(leagueSeasonStandingsRepository).findAllByLeagueSeasonIds(List.of(100L, 101L));
+        verify(leagueSeasonStandingsMongoRepository).findAllByLeagueSeasonStandingsIdIn(List.of(200L, 201L));
+        verify(teamExternalMappingRepository).findAllByProviderAndApiTeamIdIn(DataOrigin.BETS, Set.of("team"));
+        verifyNoMoreInteractions(leagueSeasonRepository, leagueSeasonStandingsRepository,
+                leagueSeasonStandingsMongoRepository, teamExternalMappingRepository);
+    }
+
+    private LeagueSeason season(Long id, LocalDate start, LocalDate end) {
+        var season = LeagueSeason.create(2L, "테스트 시즌", start, end, true);
+        org.springframework.test.util.ReflectionTestUtils.setField(season, "id", id);
+        return season;
     }
 
     private LeagueSeasonStandingsDataDocument.GroupMapping groupMapping(

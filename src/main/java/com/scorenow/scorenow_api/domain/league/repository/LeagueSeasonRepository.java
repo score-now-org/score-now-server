@@ -71,8 +71,8 @@ public interface LeagueSeasonRepository extends JpaRepository<LeagueSeason, Long
             select ls
             from LeagueSeason ls
             where ls.leagueId in :leagueIds
-              and :date between ls.seasonStartAt and ls.seasonEndAt
+              and ls.seasonStartAt <= :lastDay and ls.seasonEndAt >= :firstDay
               and ls.isActive = true
             """)
-    List<LeagueSeason> findAllByLeagueIdAndDate(Collection<Long> leagueIds, LocalDate date);
+    List<LeagueSeason> findOverlappingSeasons(Collection<Long> leagueIds, LocalDate firstDay, LocalDate lastDay);
 }

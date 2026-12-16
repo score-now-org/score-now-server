@@ -6,6 +6,8 @@ import static org.mockito.Mockito.*;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.Test;
@@ -30,12 +32,31 @@ class FavoriteMatchPushListenerTest {
 	private final FavoriteMatchRepository favorites = mock(FavoriteMatchRepository.class);
 	private final UserFcmTokenRepository tokens = mock(UserFcmTokenRepository.class);
 	private final FirebaseMessaging messaging = mock(FirebaseMessaging.class);
-	private final FavoriteMatchPushListener listener = new FavoriteMatchPushListener(Runnable::run, favorites, tokens, messaging);
+	private final FavoriteMatchPushExecutor executor = mock(FavoriteMatchPushExecutor.class);
+	private final FavoriteMatchPushListener listener = new FavoriteMatchPushListener(executor, favorites, tokens, messaging);
 	private final MatchRealtimeEvent<?> score = MatchRealtimeEvent.of(MatchRealtimeEventType.SCORE_CHANGED, 42L,
 		MatchScoreChangedPayload.builder().homeScore(2).awayScore(1).build());
 
 	@Test
+	void slowDeliveryDoesNotBlockOtherWorkersOrReorderTheSameMatch() throws Exception {
+		try (var workers = new FavoriteMatchPushExecutor()) {
+			var unblock = new CompletableFuture<Void>();
+			try {
+				workers.forMatch(42L).execute(unblock::join);
+				var next = CompletableFuture.runAsync(() -> {}, workers.forMatch(42L));
+				CompletableFuture.runAsync(() -> {}, workers.forMatch(43L)).get(5, TimeUnit.SECONDS);
+				assertThat(next).isNotDone();
+				unblock.complete(null);
+				next.get(5, TimeUnit.SECONDS);
+			} finally {
+				unblock.complete(null);
+			}
+		}
+	}
+
+	@Test
 	void sendsBatchesOfAtMost500AndOnlyDropsPermanentlyInvalidTokens() throws Exception {
+		when(executor.forMatch(42L)).thenReturn(Runnable::run);
 		List<String> first = IntStream.rangeClosed(1, 500).mapToObj(i -> "t%03d".formatted(i)).toList();
 		var page = PageRequest.of(0, 500);
 		when(favorites.findRecipientTokens(42L, UserStatus.ACTIVE, null, page)).thenReturn(first);
@@ -63,13 +84,13 @@ class FavoriteMatchPushListenerTest {
 
 	@Test
 	void ignoresUnpublishedMatchesAndKeepsQueueFailuresOutOfMatchUpdates() {
-		when(favorites.findRecipientTokens(42L, UserStatus.ACTIVE, null, PageRequest.of(0, 500)))
-			.thenReturn(List.of("phone"));
+		when(executor.forMatch(42L)).thenReturn(Runnable::run);
 		listener.onMatchEvent(score);
+		verify(favorites).findVisibleMatch(42L, MatchAppStatusGroup.allStatuses());
+		verifyNoMoreInteractions(favorites);
 		verifyNoInteractions(messaging);
-		var busy = new FavoriteMatchPushListener(task -> { throw new TaskRejectedException("busy"); },
-			favorites, tokens, messaging);
-		assertThatCode(() -> busy.onMatchEvent(score)).doesNotThrowAnyException();
+		when(executor.forMatch(42L)).thenReturn(task -> { throw new TaskRejectedException("busy"); });
+		assertThatCode(() -> listener.onMatchEvent(score)).doesNotThrowAnyException();
 	}
 
 	private SendResponse failed(MessagingErrorCode code) {
