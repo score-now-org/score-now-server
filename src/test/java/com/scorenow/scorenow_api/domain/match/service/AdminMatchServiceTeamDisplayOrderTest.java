@@ -1,5 +1,6 @@
 package com.scorenow.scorenow_api.domain.match.service;
 
+import com.scorenow.scorenow_api.domain.match.realtime.MatchScreenChangePublisher;
 import static com.scorenow.scorenow_api.domain.common.enums.TeamDisplayOrder.*;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -32,6 +33,8 @@ import com.scorenow.scorenow_api.domain.team.repository.TeamRepository;
 @ExtendWith(MockitoExtension.class)
 class AdminMatchServiceTeamDisplayOrderTest {
 
+    @Mock private MatchScreenChangePublisher screenChanges;
+    @Mock private FootballMatchFinalizer footballFinalizer;
     @Mock
     private MatchRepository matchRepository;
 

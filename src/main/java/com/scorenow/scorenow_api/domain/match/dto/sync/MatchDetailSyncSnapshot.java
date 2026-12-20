@@ -16,6 +16,13 @@ public record MatchDetailSyncSnapshot(
         Integer awayScore,
         MatchStatus status,
         MatchDetailSyncStadium stadium,
-        SportDetail sportDetail
+        SportDetail sportDetail,
+        FootballFinishInput footballFinish
 ) {
+    public MatchDetailSyncSnapshot(DataOrigin dataOrigin, SportCode sportCode, Long matchId, String externalSportId,
+            String externalHomeTeamId, String externalAwayTeamId, Integer homeScore, Integer awayScore,
+            MatchStatus status, MatchDetailSyncStadium stadium, SportDetail sportDetail) {
+        this(dataOrigin, sportCode, matchId, externalSportId, externalHomeTeamId, externalAwayTeamId,
+                homeScore, awayScore, status, stadium, sportDetail, null);
+    }
 }

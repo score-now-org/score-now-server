@@ -41,7 +41,7 @@ public class BaseballDetailEventProcessor implements SportDetailEventProcessor {
         return commonChanged || detailChanged;
     }
 
-    private boolean isCommonChanged(BaseballDetail currentDetail, BaseballDetail newDetail) {
+    public static boolean isCommonChanged(BaseballDetail currentDetail, BaseballDetail newDetail) {
         // 이닝 정보가 바뀐 경우
         if (currentDetail.getCurrentHalfInning() != newDetail.getCurrentHalfInning()) {
             return true;
@@ -73,7 +73,7 @@ public class BaseballDetailEventProcessor implements SportDetailEventProcessor {
         return false;
     }
 
-    private boolean isDetailChanged(BaseballDetail currentDetail, BaseballDetail newDetail) {
+    public static boolean isDetailChanged(BaseballDetail currentDetail, BaseballDetail newDetail) {
         // 투수 변경
         boolean pitcherChanged = !Objects.equals(currentDetail.getPitcher(), newDetail.getPitcher());
 
@@ -93,7 +93,7 @@ public class BaseballDetailEventProcessor implements SportDetailEventProcessor {
         return pitcherChanged || batterChanged || baseStatesChanged || countChanged;
     }
 
-    private boolean isBaseStatesChanged(BaseballBaseStates currentBaseStates, BaseballBaseStates newBaseStates) {
+    private static boolean isBaseStatesChanged(BaseballBaseStates currentBaseStates, BaseballBaseStates newBaseStates) {
         // 둘 다 진루 상태가 null 인 경우
         if (currentBaseStates == newBaseStates) {
             return false;
@@ -120,7 +120,7 @@ public class BaseballDetailEventProcessor implements SportDetailEventProcessor {
         return false;
     }
 
-    private boolean isCountChanged(BaseballCount currentCount, BaseballCount newCount) {
+    private static boolean isCountChanged(BaseballCount currentCount, BaseballCount newCount) {
         // 둘 다 카운트 상태가 null 인 경우
         if (currentCount == newCount) {
             return false;

@@ -11,6 +11,7 @@ import com.scorenow.scorenow_api.domain.match.dto.request.MatchScoreUpdateReques
 import com.scorenow.scorenow_api.domain.match.entity.Match;
 import com.scorenow.scorenow_api.domain.match.entity.MatchStatus;
 import com.scorenow.scorenow_api.domain.match.realtime.MatchRealtimeEventPublisher;
+import com.scorenow.scorenow_api.domain.match.realtime.MatchScreenChangePublisher;
 import com.scorenow.scorenow_api.domain.match.repository.FootballMatchDetailRepository;
 import com.scorenow.scorenow_api.domain.match.repository.MatchDetailRepository;
 import com.scorenow.scorenow_api.domain.match.repository.jpa.MatchRepository;
@@ -29,6 +30,7 @@ import org.mockito.InjectMocks;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.junit.jupiter.api.BeforeEach;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Instant;
@@ -51,6 +53,8 @@ class FootballAdminMatchDetailServiceTest {
     @InjectMocks
     private FootballAdminMatchDetailService service;
 
+    @Mock private MatchScreenChangePublisher screenChanges;
+    @Mock private FootballMatchFinalizer finalizer;
     @Mock
     private MatchRepository matchRepository;
     @Mock
@@ -67,6 +71,12 @@ class FootballAdminMatchDetailServiceTest {
     private MatchStatusDisplayResolver matchStatusDisplayResolver;
     @Mock
     private MatchScheduledStartAtUpdater matchScheduledStartAtUpdater;
+
+    @BeforeEach
+    void 기본_종료_상세를_유지한다() {
+        org.mockito.Mockito.lenient().when(finalizer.saveAdminFinish(any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean()))
+                .thenAnswer(invocation -> invocation.getArgument(1));
+    }
 
     @Test
     void 양팀_점수가_모두_변경되어도_점수와_이벤트를_갱신한다() {
@@ -199,6 +209,9 @@ class FootballAdminMatchDetailServiceTest {
         MatchDetailDocument document = footballDocument(FootballDetail.builder().clock(clock).build());
         given(matchDetailRepository.findById(MATCH_ID)).willReturn(Optional.of(document));
 
+        given(matchRepository.findById(MATCH_ID)).willReturn(Optional.of(
+                Match.builder().id(MATCH_ID).statusCode(MatchStatus.IN_PLAY).build()));
+
         service.pauseClock(MATCH_ID);
 
         ArgumentCaptor<FootballClock> clockCaptor = ArgumentCaptor.forClass(FootballClock.class);
@@ -234,6 +247,9 @@ class FootballAdminMatchDetailServiceTest {
         given(footballClockDisplayTextResolver.resolve(any(FootballClock.class))).willReturn("후반 13");
 
         Instant beforeCorrection = Instant.now();
+        given(matchRepository.findById(MATCH_ID)).willReturn(Optional.of(
+                Match.builder().id(MATCH_ID).statusCode(MatchStatus.IN_PLAY).build()));
+
         service.correctClock(MATCH_ID, request);
         Instant afterCorrection = Instant.now();
 

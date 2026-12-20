@@ -19,6 +19,7 @@ import com.scorenow.scorenow_api.domain.match.dto.sync.MatchDetailSyncStadium;
 import com.scorenow.scorenow_api.domain.match.entity.Match;
 import com.scorenow.scorenow_api.domain.match.entity.MatchStatus;
 import com.scorenow.scorenow_api.domain.match.realtime.MatchRealtimeEventPublisher;
+import com.scorenow.scorenow_api.domain.match.realtime.MatchScreenChangePublisher;
 import com.scorenow.scorenow_api.domain.match.repository.MatchDetailRepository;
 import com.scorenow.scorenow_api.domain.match.repository.jpa.MatchRepository;
 import com.scorenow.scorenow_api.domain.match.service.sportdetail.processor.SportDetailEventProcessorRegistry;
@@ -63,6 +64,9 @@ class MatchDetailServiceTest {
     private StadiumCacheService stadiumCacheService;
     @Mock
     private MatchRealtimeEventPublisher eventPublisher;
+    @Mock
+    private MatchScreenChangePublisher screenChanges;
+
     @Mock
     private SportDetailEventProcessorRegistry eventProcessorRegistry;
     @Mock

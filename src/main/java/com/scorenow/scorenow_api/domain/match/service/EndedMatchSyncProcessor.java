@@ -1,9 +1,15 @@
 package com.scorenow.scorenow_api.domain.match.service;
 
+import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballFinalResult.Source;
 import com.scorenow.scorenow_api.domain.match.dto.MatchSyncLeagueTarget;
+import com.scorenow.scorenow_api.domain.match.dto.sync.FootballFinishInput;
+import com.scorenow.scorenow_api.domain.match.document.MatchDetailDocument;
 import com.scorenow.scorenow_api.domain.match.entity.Match;
 import com.scorenow.scorenow_api.domain.match.entity.MatchStatus;
 import com.scorenow.scorenow_api.domain.match.realtime.MatchRealtimeEventPublisher;
+import com.scorenow.scorenow_api.domain.match.realtime.MatchScreenChangePublisher;
+import com.scorenow.scorenow_api.domain.match.realtime.MatchScreenChangePublisher.State;
+import com.scorenow.scorenow_api.domain.match.repository.MatchDetailRepository;
 import com.scorenow.scorenow_api.domain.match.repository.jpa.MatchRepository;
 import com.scorenow.scorenow_api.domain.sport.model.SportCode;
 import com.scorenow.scorenow_api.domain.team.entity.Team;
@@ -33,6 +39,9 @@ public class EndedMatchSyncProcessor {
     private final MatchRepository matchRepository;
     private final MatchRealtimeEventPublisher eventPublisher;
     private final TeamExternalLookupService teamExternalLookupService;
+    private final FootballMatchFinalizer footballMatchFinalizer;
+    private final MatchDetailRepository detailRepository;
+    private final MatchScreenChangePublisher screenChanges;
 
     /**
      * Ended API로 기존 자동 관리 경기의 상태와 확인된 종료 총점을 보정한다.
@@ -64,6 +73,10 @@ public class EndedMatchSyncProcessor {
 
         MatchStatus previousStatus = match.getStatusCode();
         MatchStatus newStatus = MatchStatus.fromCode(event.getTimeStatus());
+        if (newStatus == MatchStatus.ENDED && leagueTarget.sportCode() == SportCode.FOOTBALL) {
+            return footballMatchFinalizer.finish(match,
+                    FootballFinishInput.from(event.getScores(), event.getSs(), event.getTimer(), Source.ENDED));
+        }
         BetsScorePair finalScore = resolveFinalScore(leagueTarget, event, match);
         boolean statusChanged = previousStatus != newStatus;
         boolean scoreChanged = finalScore != null
@@ -73,6 +86,9 @@ public class EndedMatchSyncProcessor {
             return false;
         }
 
+        MatchDetailDocument detail = detailRepository.findById(match.getId()).orElseGet(() ->
+                MatchDetailDocument.builder().id(match.getId()).type(leagueTarget.sportCode()).build());
+        State before = State.of(match, detail);
         if (scoreChanged) {
             match.updateHomeScore(finalScore.home());
             match.updateAwayScore(finalScore.away());
@@ -81,6 +97,12 @@ public class EndedMatchSyncProcessor {
             match.updateStatus(newStatus);
         }
         publishChangesAfterCommit(match.getId(), scoreChanged ? finalScore : null, statusChanged ? newStatus : null);
+
+        if (leagueTarget.sportCode() == SportCode.FOOTBALL) {
+            screenChanges.football(before, match, detail, detail, false);
+        } else if (leagueTarget.sportCode() == SportCode.BASEBALL) {
+            screenChanges.baseball(before, match, detail, detail);
+        }
 
         log.info(
                 "Ended API 경기 갱신. matchId:{}, apiMatchId:{}, previousStatus:{}, newStatus:{}, scoreChanged:{}",

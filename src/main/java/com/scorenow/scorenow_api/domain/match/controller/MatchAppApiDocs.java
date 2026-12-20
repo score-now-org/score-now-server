@@ -19,6 +19,12 @@ public interface MatchAppApiDocs {
     @Operation(
             summary = "앱 경기 목록 및 주요 경기 조회",
             description = """
+                    축구의 homeScore와 awayScore는 정규시간과 연장 득점을 포함한 총점입니다.
+                    예를 들어 총점 1-1, shootOutScore={homeScore:3, awayScore:4},
+                    finishType=PENALTY_SHOOTOUT이면 1(3) : 1(4)로 표시할 수 있습니다.
+                    이 경우 statusDisplay.displayText는 무승부, detail.result는 AWAY_WIN입니다.
+                    연장 홈팀 승리는 finishType=EXTRA_TIME, displayText=연장 홈승으로 반환합니다.
+
                     날짜·종목·리그 조건을 적용한 경기만 반환합니다.
                     화면은 featuredMatches.hotMatches, featuredMatches.pinnedMatches, 일반 경기 순으로 표시합니다.
                     핫매치와 상단고정은 각 배열의 순서를 따릅니다.
@@ -55,7 +61,13 @@ public interface MatchAppApiDocs {
 
     @Operation(
             summary = "앱 경기 상세 조회",
-            description = "경기의 공통 정보와 지원 종목의 상세 정보를 조회합니다. POSTPONED, CANCELLED, ABANDONED 상태의 경기는 homeScore와 awayScore를 null로 반환합니다."
+            description = """
+                    경기의 공통 정보와 지원 종목의 상세 정보를 조회합니다.
+                    POSTPONED, CANCELLED, ABANDONED 상태는 homeScore와 awayScore가 null입니다.
+                    축구 homeScore와 awayScore는 정규시간과 연장을 포함한 총점입니다.
+                    shootOutScore는 별도의 승부차기 점수 쌍입니다. 확인된 축구 종료 방식은
+                    REGULATION, EXTRA_TIME, PENALTY_SHOOTOUT 중 하나이며 확인 전에는 finishType이 null입니다.
+                    """
     )
     ApiResponse<MatchAppDetailResponse> getMatch(
             @Parameter(description = "경기 ID", example = "1001")

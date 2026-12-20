@@ -1,11 +1,29 @@
 package com.scorenow.scorenow_api.domain.match.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.querydsl.jpa.impl.JPAQueryFactory;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.scorenow.scorenow_api.domain.match.controller.MatchRealtimeController;
+import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballClock;
+import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballPhase;
+import com.scorenow.scorenow_api.domain.match.entity.FeaturedMatch;
+import com.scorenow.scorenow_api.domain.match.entity.FeaturedMatchType;
+import com.scorenow.scorenow_api.domain.match.realtime.MatchSseEmitterRegistry;
+import com.scorenow.scorenow_api.domain.match.realtime.MatchScreenChangePublisher.State;
+import com.scorenow.scorenow_api.domain.match.service.displaytext.football.FootballClockDisplayTextResolver;
+import com.scorenow.scorenow_api.domain.match.service.statusdisplay.football.FootballInplayStatusDisplayResolver;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.http.MediaType;
 import com.scorenow.scorenow_api.domain.common.enums.DataOrigin;
 import com.scorenow.scorenow_api.domain.league.entity.League;
 import com.scorenow.scorenow_api.domain.league.service.standings.TeamStandingLookupService;
 import com.scorenow.scorenow_api.domain.match.document.MatchDetailDocument;
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballDetail;
+import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballFinalResult.FinishType;
+import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballFinalResult.Score;
+import com.scorenow.scorenow_api.domain.match.service.sportdetail.normalizer.BetsViewSnapshotMapper;
+import com.scorenow.scorenow_api.external.betsapi.dto.BetsFootballViewResponse;
+import com.scorenow.scorenow_api.external.betsapi.dto.BetsScorePair.PeriodScore;
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballShootOutScore;
 import com.scorenow.scorenow_api.domain.match.dto.MatchSyncLeagueTarget;
 import com.scorenow.scorenow_api.domain.match.dto.response.MatchAppDetailResponse;
@@ -16,6 +34,7 @@ import com.scorenow.scorenow_api.domain.match.entity.Match;
 import com.scorenow.scorenow_api.domain.match.entity.MatchResult;
 import com.scorenow.scorenow_api.domain.match.entity.MatchStatus;
 import com.scorenow.scorenow_api.domain.match.realtime.MatchRealtimeEventPublisher;
+import com.scorenow.scorenow_api.domain.match.realtime.MatchScreenChangePublisher;
 import com.scorenow.scorenow_api.domain.match.repository.MatchCommentaryRepository;
 import com.scorenow.scorenow_api.domain.match.repository.MatchDetailRepository;
 import com.scorenow.scorenow_api.domain.match.service.appresponse.MatchAppSportResponseMapperRegistry;
@@ -49,6 +68,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
@@ -58,16 +78,22 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.mock;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 @DataJpaTest(properties = "spring.datasource.url=jdbc:h2:mem:bets-final-score;MODE=MySQL")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({
-        EndedMatchSyncProcessor.class, MatchDetailService.class, MatchAppQueryService.class,
+        FootballMatchFinalizer.class, EndedMatchSyncProcessor.class, MatchDetailService.class, MatchAppQueryService.class,
         MatchAppSportResponseMapperRegistry.class, MatchStatusDisplayResolver.class,
-        InplayStatusDisplayResolverRegistry.class, MatchResultResolverRegistry.class, FootballMatchResultResolver.class
+        InplayStatusDisplayResolverRegistry.class, MatchResultResolverRegistry.class, FootballMatchResultResolver.class,
+        FootballInplayStatusDisplayResolver.class, FootballClockDisplayTextResolver.class
 })
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class BetsMatchFinalScoreIntegrationTest {
@@ -75,11 +101,14 @@ class BetsMatchFinalScoreIntegrationTest {
     private static final LocalDateTime START_AT = LocalDateTime.of(2026, 11, 5, 18, 30);
 
     @Autowired private MatchAppQueryService appQueryService;
+    @Autowired private MatchStatusDisplayResolver statusDisplayResolver;
+    @Autowired private FootballClockDisplayTextResolver clockDisplayResolver;
     @Autowired private EndedMatchSyncProcessor endedProcessor;
     @Autowired private MatchDetailService matchDetailService;
     @Autowired private PlatformTransactionManager transactionManager;
     @Autowired private EntityManager entityManager;
 
+    @MockBean private MatchScreenChangePublisher screenChanges;
     @MockBean private MatchDetailRepository detailRepository;
     @MockBean private MatchCommentaryRepository commentaryRepository;
     @MockBean private MatchRealtimeEventPublisher eventPublisher;
@@ -91,6 +120,20 @@ class BetsMatchFinalScoreIntegrationTest {
     @MockBean private MatchOddsAppQueryService matchOddsAppQueryService;
     @MockBean private JPAQueryFactory queryFactory;
     @MockBean(name = "mongoMappingContext") private MongoMappingContext mongoMappingContext;
+
+    @Test
+    void Ended_구간_총점은_ss보다_우선한다() throws Exception {
+        Match match = insertMatch(MatchStatus.IN_PLAY);
+        givenFootballDetail(match.getId(), null);
+        var event = new ObjectMapper().readValue("""
+                {"time_status":"3","ss":"1-1","league":{"id":"100"},
+                 "scores":{"3":{"home":"2","away":"1"}}}
+                """, BetsEventResponse.Event.class);
+        event.setId(match.getApiMatchId());
+
+        assertThat(endedProcessor.process(leagueTarget(match), event)).isTrue();
+        assertThat(assertAppScore(match, 2, 1).statusDisplay().getDisplayText()).isEqualTo("연장 홈승");
+    }
 
     @ParameterizedTest
     @CsvSource({"true, 1, 2", "false, 1, 2", "true, 3, 1", "false, 1, 3"})
@@ -123,7 +166,9 @@ class BetsMatchFinalScoreIntegrationTest {
             verify(eventPublisher).publishMatchStatusChanged(matchId, MatchStatus.ENDED, "종료");
             verifyNoMoreInteractions(eventPublisher);
             clearInvocations(eventPublisher, detailRepository, sportEventProcessors);
-            matchDetailService.updateInplayMatchDetail(closingView);
+            matchDetailService.updateInplayMatchDetail(new MatchDetailSyncSnapshot(
+                    DataOrigin.BETS, SportCode.FOOTBALL, matchId, "1", null, null,
+                    viewHomeScore, 1, MatchStatus.IN_PLAY, null, FootballDetail.empty()));
             verifyNoInteractions(eventPublisher, detailRepository, sportEventProcessors);
         }
 
@@ -164,22 +209,265 @@ class BetsMatchFinalScoreIntegrationTest {
         verify(eventPublisher).publishMatchStatusChanged(match.getId(), MatchStatus.ENDED, displayText);
     }
 
+    @ParameterizedTest
+    @CsvSource({
+            "1-1, 2, 1, , , EXTRA_TIME, 연장 홈승, HOME_WIN",
+            "2-4, 0, 0, 2, 4, PENALTY_SHOOTOUT, 무승부, AWAY_WIN"
+    })
+    void 공급자_종료_View로_앱이_총점과_승부차기를_복원한다(
+            String ss, int home, int away, Integer kicksHome, Integer kicksAway,
+            FinishType finishType, String display, MatchResult winner) throws Exception {
+        Match match = insertMatch(MatchStatus.IN_PLAY);
+        givenFootballDetail(match.getId(), null);
+        var source = new ObjectMapper().readValue("""
+                {"time_status":"3","ss":"%s","scores":{"3":{"home":"%d","away":"%d"}%s}}
+                """.formatted(ss, home, away, kicksHome == null ? "" :
+                ",\"4\":{\"home\":\"%d\",\"away\":\"%d\"}".formatted(kicksHome, kicksAway)),
+                BetsFootballViewResponse.ViewResult.class);
+
+        matchDetailService.updateInplayMatchDetail(BetsViewSnapshotMapper.football(
+                match.getId(), SportCode.FOOTBALL, source, null, FootballDetail.empty()));
+
+        var response = assertAppScore(match, home, away);
+        assertThat(response.finishType()).isEqualTo(finishType);
+        assertThat(response.shootOutScore()).isEqualTo(kicksHome == null ? null : new Score(kicksHome, kicksAway));
+        assertThat(response.statusDisplay().getDisplayText()).isEqualTo(display);
+        assertThat(((EndedStatusDisplayDetailResponse) response.statusDisplay().getDetail()).getResult())
+                .isEqualTo(winner.name());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"2-, 종료, UNKNOWN", "0-0, 종료, UNKNOWN", "2-0, 종료, UNKNOWN"})
+    void 종료_구간을_확인할_수_없는_ss를_확정_총점으로_사용하지_않는다(
+            String rawScore, String display, MatchResult result) {
+        Match match = insertMatch(MatchStatus.IN_PLAY);
+        givenFootballDetail(match.getId(), FootballShootOutScore.builder().homeScore(5).awayScore(4).build());
+        var event = endedEvent(match, rawScore);
+        event.setScores(null);
+
+        endedProcessor.process(leagueTarget(match), event);
+
+        var response = assertAppScore(match, 2, 1);
+        assertThat(response.shootOutScore()).isNull();
+        assertThat(response.finishType()).isNull();
+        assertThat(response.statusDisplay().getDisplayText()).isEqualTo(display);
+        assertThat(((EndedStatusDisplayDetailResponse) response.statusDisplay().getDetail()).getResult())
+                .isEqualTo(result.name());
+    }
+
     @Test
-    void Ended로_총점을_보정해도_저장된_승부차기로_승리팀을_표시한다() {
+    void 정규시간_근거가_있는_ss는_대체값이고_구조화_점수가_우선한다() throws Exception {
+        Match match = insertMatch(MatchStatus.IN_PLAY);
+        givenFootballDetail(match.getId(), null);
+        var fallback = new ObjectMapper().readValue("""
+                {"time_status":"3","ss":"1-0","league":{"id":"100"},"timer":{"md":1,"tm":90,"tt":"0"}}
+                """, BetsEventResponse.Event.class);
+        fallback.setId(match.getApiMatchId());
+
+        endedProcessor.process(leagueTarget(match), fallback);
+        assertThat(assertAppScore(match, 1, 0).finishType()).isEqualTo(FinishType.REGULATION);
+
+        endedProcessor.process(leagueTarget(match), endedEvent(match, "0-0"));
+        assertThat(assertAppScore(match, 0, 0).statusDisplay().getDisplayText()).isEqualTo("무승부");
+        assertThat(endedProcessor.process(leagueTarget(match), fallback)).isFalse();
+    }
+
+    @Test
+    void 승부차기_확정은_유효한_최종_쌍과_양립하는_총점이_필요하다() {
+        Match match = insertMatch(MatchStatus.IN_PLAY);
+        givenFootballDetail(match.getId(), FootballShootOutScore.builder().homeScore(5).awayScore(4).build());
+        var input = endedEvent(match, "3-3");
+        input.setScores(Map.of("3", new PeriodScore("1", "1"), "4", new PeriodScore("3", "3")));
+        endedProcessor.process(leagueTarget(match), input);
+        assertThat(assertAppScore(match, 1, 1).statusDisplay().getDisplayText()).isEqualTo("종료");
+
+        input.setScores(Map.of("3", new PeriodScore("1", "1"), "4", new PeriodScore("3", "4")));
+        endedProcessor.process(leagueTarget(match), input);
+        assertThat(assertAppScore(match, 1, 1).shootOutScore()).isEqualTo(new Score(3, 4));
+
+        input.setScores(Map.of("3", new PeriodScore("1", "1"), "4", new PeriodScore("5", null)));
+        assertThat(endedProcessor.process(leagueTarget(match), input)).isFalse();
+        assertThat(assertAppScore(match, 1, 1).shootOutScore()).isEqualTo(new Score(3, 4));
+
+        input.setScores(Map.of("3", new PeriodScore("1", "1"), "4", new PeriodScore("5", "4")));
+        assertThat(endedProcessor.process(leagueTarget(match), input)).isTrue();
+        assertThat(assertAppScore(match, 1, 1).shootOutScore()).isEqualTo(new Score(5, 4));
+
+        input.setScores(Map.of("3", new PeriodScore("2", "1"), "4", new PeriodScore("2", "4")));
+        endedProcessor.process(leagueTarget(match), input);
+        assertThat(assertAppScore(match, 2, 1).shootOutScore()).isNull();
+    }
+
+    @Test
+    void 종료_View의_누락_보완은_Ended_확정_총점을_덮지_않는다() throws Exception {
+        Match match = insertMatch(MatchStatus.IN_PLAY);
+        givenFootballDetail(match.getId(), null);
+        var ended = endedEvent(match, "1-1");
+        ended.setScores(Map.of("3", new PeriodScore("1", "1")));
+        endedProcessor.process(leagueTarget(match), ended);
+
+        var view = new ObjectMapper().readValue("""
+                {"time_status":"3","ss":"2-1","scores":{"3":{"home":"2","away":"1"},"4":{"home":"3","away":"4"}}}
+                """, BetsFootballViewResponse.ViewResult.class);
+        matchDetailService.updateInplayMatchDetail(BetsViewSnapshotMapper.football(
+                match.getId(), SportCode.FOOTBALL, view, null, FootballDetail.empty()));
+
+        assertThat(assertAppScore(match, 1, 1).shootOutScore()).isEqualTo(new Score(3, 4));
+    }
+
+    @Test
+    void Mongo_실패_이후_같은_입력으로_종료_상세를_복구한다() throws Exception {
         Match match = insertMatch(MatchStatus.ENDED);
-        FootballShootOutScore penalties = FootballShootOutScore.builder().homeScore(5).awayScore(4).build();
-        AtomicReference<MatchDetailDocument> detail = givenFootballDetail(match.getId(), penalties);
+        var detail = givenFootballDetail(match.getId(), null);
+        var connection = subscribeToChanges(connectScreens(), match.getId());
+        var input = endedEvent(match, "4-2");
+        input.setScores(Map.of("3", new PeriodScore("2", "1")));
+        doThrow(new IllegalStateException("Mongo writes fail")).doAnswer(invocation -> {
+            detail.set(detail.get().withSportDetail(invocation.getArgument(2)));
+            return null;
+        }).when(detailRepository).updateSnapshotDetail(any(), any(), any());
 
-        assertThat(endedProcessor.process(leagueTarget(match), endedEvent(match, "2-2"))).isTrue();
+        assertThatThrownBy(() -> endedProcessor.process(leagueTarget(match), input))
+                .isInstanceOf(IllegalStateException.class);
+        verifyNoInteractions(eventPublisher);
+        assertThat(stream(connection)).doesNotContain("event:MATCH_CHANGED");
+        assertThat(endedProcessor.process(leagueTarget(match), input)).isTrue();
+        var app = assertAppScore(match, 2, 1);
+        assertThat(app.finishType()).isEqualTo(FinishType.EXTRA_TIME);
+        assertScoreboardMatchesRest(readScoreboard(stream(connection)).get("scoreboard"), app);
+        assertThat(endedProcessor.process(leagueTarget(match), input)).isFalse();
+    }
 
-        MatchAppDetailResponse response = assertAppScore(match, 2, 2);
-        assertThat(response.statusDisplay().getDisplayText()).isEqualTo("홈승");
-        EndedStatusDisplayDetailResponse result = (EndedStatusDisplayDetailResponse) response.statusDisplay().getDetail();
-        assertThat(result.getResult()).isEqualTo("HOME_WIN");
-        assertThat(result.getWinnerTeamId()).isEqualTo(match.getHomeId());
-        assertThat(((FootballDetail) detail.get().getSportDetail()).getShootOutScore()).isSameAs(penalties);
-        verify(eventPublisher).publishScoreChanged(match.getId(), 2, 2);
-        verifyNoMoreInteractions(eventPublisher);
+    @Test
+    void SQL_롤백_이후_같은_입력으로_상태와_총점을_복구한다() throws Exception {
+        Match match = insertMatch(MatchStatus.IN_PLAY);
+        var detail = givenFootballDetail(match.getId(), null);
+        var connection = subscribeToChanges(connectScreens(), match.getId());
+        var input = endedEvent(match, "0-0");
+        input.setScores(Map.of("3", new PeriodScore("0", "0"), "4", new PeriodScore("2", "4")));
+        doAnswer(invocation -> {
+            detail.set(detail.get().withSportDetail(invocation.getArgument(2)));
+            org.springframework.transaction.interceptor.TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            return null;
+        }).when(detailRepository).updateSnapshotDetail(any(), any(), any());
+
+        endedProcessor.process(leagueTarget(match), input);
+        MatchStatus persistedStatus = new TransactionTemplate(transactionManager).execute(
+                transaction -> entityManager.find(Match.class, match.getId()).getStatusCode());
+        assertThat(persistedStatus).isEqualTo(MatchStatus.IN_PLAY);
+        verifyNoInteractions(eventPublisher);
+        assertThat(stream(connection)).doesNotContain("event:MATCH_CHANGED");
+        assertThat(endedProcessor.process(leagueTarget(match), input)).isTrue();
+        var app = assertAppScore(match, 0, 0);
+        assertThat(app.shootOutScore()).isEqualTo(new Score(2, 4));
+        assertScoreboardMatchesRest(readScoreboard(stream(connection)).get("scoreboard"), app);
+        assertThat(endedProcessor.process(leagueTarget(match), input)).isFalse();
+    }
+
+    @Test
+    void 진행_중_승부차기_집계는_앱에서_복원하지만_종료_결과로_승격하지_않는다() {
+        Match match = insertMatch(MatchStatus.IN_PLAY);
+        var document = givenFootballDetail(match.getId(), null);
+        document.set(document.get().withSportDetail(FootballDetail.builder()
+                .clock(FootballClock.startPhase(FootballPhase.PENALTY_SHOOTOUT))
+                .shootOutScore(FootballShootOutScore.builder().homeScore(3).awayScore(2).build())
+                .build()));
+        var live = appQueryService.getMatch(match.getId());
+        assertThat(live.shootOutScore()).isEqualTo(new Score(3, 2));
+        assertThat(live.finishType()).isNull();
+
+        var input = endedEvent(match, "3-2");
+        input.setScores(Map.of("3", new PeriodScore("1", "1")));
+        endedProcessor.process(leagueTarget(match), input);
+
+        var ended = assertAppScore(match, 1, 1);
+        assertThat(ended.shootOutScore()).isNull();
+        assertThat(ended.statusDisplay().getDisplayText()).isEqualTo("종료");
+    }
+
+    @Test
+    void 종료_직후_신규_SSE와_REST가_일치하고_연결_누락_후_고정과_핫매치에서도_정정을_복원한다()
+            throws Exception {
+        Match match = insertMatch(MatchStatus.IN_PLAY);
+        Long matchId = match.getId();
+        givenFootballDetail(matchId, null);
+        var mvc = connectScreens();
+        var open = subscribeToChanges(mvc, matchId);
+
+        var input = endedEvent(match, "3-4");
+        input.setScores(Map.of("3", new PeriodScore("1", "1"), "4", new PeriodScore("3", "4")));
+        endedProcessor.process(leagueTarget(match), input);
+
+        var emitted = readScoreboard(stream(open));
+        var first = assertAppScore(match, 1, 1);
+        assertThat(emitted.get("clock").isNull()).isTrue();
+        assertScoreboardMatchesRest(emitted.get("scoreboard"), first);
+
+        var reconnected = mvc.perform(get("/api/v1/app/matches/changes").param("matchIds", matchId.toString())
+                .accept(MediaType.TEXT_EVENT_STREAM)).andReturn().getResponse();
+        assertThat(stream(reconnected)).doesNotContain("event:MATCH_CHANGED");
+
+        input.setScores(Map.of("3", new PeriodScore("1", "1"), "4", new PeriodScore("5", "4")));
+        endedProcessor.process(leagueTarget(match), input);
+        var late = mvc.perform(get("/api/v1/app/matches/changes").param("matchIds", matchId.toString())
+                .accept(MediaType.TEXT_EVENT_STREAM)).andReturn().getResponse();
+        assertThat(stream(late)).doesNotContain("event:MATCH_CHANGED");
+        var corrected = assertAppScore(match, 1, 1);
+        assertThat(corrected.shootOutScore()).isEqualTo(new Score(5, 4));
+        assertThat(readScoreboard(stream(reconnected)).has("clock")).isFalse();
+        assertScoreboardMatchesRest(readScoreboard(stream(reconnected)).get("scoreboard"), corrected);
+        String finishedEvents = stream(reconnected);
+        assertThat(endedProcessor.process(leagueTarget(match), input)).isFalse();
+        assertThat(stream(reconnected)).isEqualTo(finishedEvents);
+
+        var transactions = new TransactionTemplate(transactionManager);
+        for (var type : FeaturedMatchType.values()) {
+            transactions.executeWithoutResult(transaction ->
+                    entityManager.persist(new FeaturedMatch(matchId, START_AT.toLocalDate(), type, 1)));
+            var feed = appQueryService.getMatchesWithFeatured(START_AT.toLocalDate(), SportCode.FOOTBALL, match.getLeagueId());
+            var feature = (type == FeaturedMatchType.PINNED ? feed.getFeaturedMatches().getPinnedMatches() : feed.getFeaturedMatches().getHotMatches()).get(0);
+            assertThat(feature.getMatch().getShootOutScore()).isEqualTo(corrected.shootOutScore());
+            assertThat(feature.getMatch().getFinishType()).isEqualTo(corrected.finishType());
+            transactions.executeWithoutResult(transaction -> entityManager.createQuery(
+                    "delete from FeaturedMatch f where f.matchId = :id").setParameter("id", matchId).executeUpdate());
+        }
+    }
+
+    private org.springframework.test.web.servlet.MockMvc connectScreens() {
+        var registry = new MatchSseEmitterRegistry();
+        var broadcaster = new MatchScreenChangePublisher(new MatchRealtimeEventPublisher(registry,
+                mock(org.springframework.context.ApplicationEventPublisher.class)), statusDisplayResolver, clockDisplayResolver);
+        doAnswer(invocation -> {
+            broadcaster.football(invocation.getArgument(0, State.class), invocation.getArgument(1),
+                    invocation.getArgument(2), invocation.getArgument(3), invocation.getArgument(4));
+            return null;
+        }).when(screenChanges).football(any(), any(), any(), any(), eq(false));
+        return MockMvcBuilders.standaloneSetup(new MatchRealtimeController(registry)).build();
+    }
+
+    private org.springframework.mock.web.MockHttpServletResponse subscribeToChanges(
+            org.springframework.test.web.servlet.MockMvc mvc, Long matchId) throws Exception {
+        return mvc.perform(get("/api/v1/app/matches/changes").param("matchIds", matchId.toString())
+                .accept(MediaType.TEXT_EVENT_STREAM)).andReturn().getResponse();
+    }
+
+    private String stream(org.springframework.mock.web.MockHttpServletResponse response) {
+        return new String(response.getContentAsByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    private JsonNode readScoreboard(String stream) throws Exception {
+        String message = stream.lines().filter(line -> line.startsWith("data:") && line.contains("scoreboard"))
+                .findFirst().orElseThrow().substring("data:".length());
+        return new ObjectMapper().readTree(message).get("data");
+    }
+
+    private void assertScoreboardMatchesRest(JsonNode scoreboard, MatchAppDetailResponse rest) throws Exception {
+        var mapper = new ObjectMapper();
+        assertThat(scoreboard.get("homeScore").intValue()).isEqualTo(rest.homeScore());
+        assertThat(scoreboard.get("awayScore").intValue()).isEqualTo(rest.awayScore());
+        assertThat(scoreboard.get("shootOutScore")).isEqualTo(mapper.<JsonNode>valueToTree(rest.shootOutScore()));
+        assertThat(scoreboard.get("finishType").asText()).isEqualTo(rest.finishType().name());
+        assertThat(scoreboard.get("statusDisplay")).isEqualTo(mapper.readTree(mapper.writeValueAsBytes(rest.statusDisplay())));
     }
 
     private Match insertMatch(MatchStatus status) {
@@ -232,6 +520,10 @@ class BetsMatchFinalScoreIntegrationTest {
             detail.set(invocation.getArgument(0));
             return null;
         }).when(detailRepository).upsertMatchDetail(any(MatchDetailDocument.class));
+        org.mockito.Mockito.lenient().doAnswer(invocation -> {
+            detail.set(detail.get().withSportDetail(invocation.getArgument(2)));
+            return null;
+        }).when(detailRepository).updateSnapshotDetail(any(), any(), any());
         return detail;
     }
 
@@ -248,6 +540,8 @@ class BetsMatchFinalScoreIntegrationTest {
         assertThat(item.getStatusCode()).isEqualTo("ENDED");
         assertThat(item.getHomeScore()).isEqualTo(home);
         assertThat(item.getAwayScore()).isEqualTo(away);
+        assertThat(item.getFinishType()).isEqualTo(detail.finishType());
+        assertThat(item.getShootOutScore()).isEqualTo(detail.shootOutScore());
         assertThat(item.getStatusDisplay()).usingRecursiveComparison().isEqualTo(detail.statusDisplay());
         return detail;
     }
@@ -265,6 +559,10 @@ class BetsMatchFinalScoreIntegrationTest {
         event.setLeague(league);
         event.setTimeStatus(MatchStatus.ENDED.getCode());
         event.setSs(score);
+        var pair = com.scorenow.scorenow_api.external.betsapi.dto.BetsScorePair.parse(score);
+        if (pair != null) {
+            event.setScores(Map.of("2", new PeriodScore(String.valueOf(pair.home()), String.valueOf(pair.away()))));
+        }
         return event;
     }
 }

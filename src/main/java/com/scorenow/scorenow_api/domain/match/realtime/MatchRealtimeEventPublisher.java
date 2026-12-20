@@ -1,10 +1,21 @@
 package com.scorenow.scorenow_api.domain.match.realtime;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.JsonInclude;
+
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.baseball.BaseballDetail;
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballClock;
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballShootOutScore;
 import com.scorenow.scorenow_api.domain.match.dto.sse.*;
 import com.scorenow.scorenow_api.domain.match.entity.MatchStatus;
+import com.scorenow.scorenow_api.domain.sport.model.SportCode;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+
+import java.time.Instant;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
@@ -17,6 +28,32 @@ public class MatchRealtimeEventPublisher {
 
     private final MatchSseEmitterRegistry registry;
     private final ApplicationEventPublisher events;
+
+    public void publishMatchChanged(Long matchId, SportCode sportCode, Map<String, Object> changes) {
+        if (changes.isEmpty()) {
+            return;
+        }
+        Map<String, Object> data = Collections.unmodifiableMap(new LinkedHashMap<>(changes));
+        Runnable send = () -> registry.sendToMatch(matchId, MATCH_CHANGED.name(),
+                new MatchChangedEvent(MATCH_CHANGED.name(), matchId, sportCode, Instant.now(), data),
+                MatchSseEmitterRegistry.Format.CHANGES);
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            send.run();
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                send.run();
+            }
+        });
+    }
+
+    public record MatchChangedEvent(String type, Long matchId, SportCode sportCode,
+            @JsonFormat(shape = JsonFormat.Shape.STRING) Instant publishedAt,
+            @JsonInclude(value = JsonInclude.Include.ALWAYS, content = JsonInclude.Include.ALWAYS)
+            Map<String, Object> data) {
+    }
 
     private void publish(MatchRealtimeEvent<?> event) {
         registry.sendToMatch(event.getMatchId(), event.getType(), event);

@@ -2,6 +2,7 @@ package com.scorenow.scorenow_api.domain.match.repository;
 
 import com.scorenow.scorenow_api.domain.match.document.MatchDetailDocument;
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.SportDetail;
+import com.scorenow.scorenow_api.domain.sport.model.SportCode;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.*;
@@ -45,10 +46,13 @@ public class FakeMatchDetailRepository implements MatchDetailRepository {
     }
 
     @Override
-    public void clearCurrentCommentaryIfMatches(Long matchId, String commentaryId) {
-        findById(matchId)
+    public Optional<SportCode> clearCurrentCommentaryIfMatches(Long matchId, String commentaryId) {
+        return findById(matchId)
                 .filter(detail -> commentaryId.equals(detail.getCurrentCommentaryId()))
-                .ifPresent(detail -> detail.updateCurrentCommentary(null, null, false));
+                .map(detail -> {
+                    detail.updateCurrentCommentary(null, null, false);
+                    return detail.getType();
+                });
     }
 
     @Override

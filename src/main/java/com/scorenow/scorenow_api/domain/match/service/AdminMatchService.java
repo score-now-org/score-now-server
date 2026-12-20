@@ -9,6 +9,8 @@ import com.scorenow.scorenow_api.domain.league.entity.League;
 import com.scorenow.scorenow_api.domain.match.document.MatchDetailDocument;
 import com.scorenow.scorenow_api.domain.match.dto.response.statusdisplay.MatchStatusDisplayResponse;
 import com.scorenow.scorenow_api.domain.match.realtime.MatchRealtimeEventPublisher;
+import com.scorenow.scorenow_api.domain.match.realtime.MatchScreenChangePublisher;
+import com.scorenow.scorenow_api.domain.match.realtime.MatchScreenChangePublisher.State;
 import com.scorenow.scorenow_api.domain.match.repository.MatchDetailRepository;
 import com.scorenow.scorenow_api.domain.match.service.statusdisplay.MatchStatusDisplayResolver;
 import com.scorenow.scorenow_api.domain.odds.service.MatchOddsDisplayPolicyInitializationService;
@@ -64,6 +66,8 @@ public class AdminMatchService {
     private final MatchTeamDisplayOrderPolicy matchTeamDisplayOrderPolicy;
 
     private final MatchRealtimeEventPublisher eventPublisher;
+    private final MatchScreenChangePublisher screenChanges;
+    private final FootballMatchFinalizer footballFinalizer;
 
     private final MatchStatusDisplayResolver matchStatusDisplayResolver;
 
@@ -146,7 +150,25 @@ public class AdminMatchService {
     public void updateMatch(Long matchId, MatchUpdateRequest request) {
         Match match = findMatchById(matchId);
 
+        boolean screenUpdate = request.getHomeScore() != null || request.getAwayScore() != null
+                || request.getStatusCode() != null;
+        MatchDetailDocument detail = screenUpdate ? matchDetailRepository.findById(matchId).orElse(null) : null;
+        State before = State.of(match, detail);
         applyUpdates(match, request);
+        MatchDetailDocument saved = detail;
+        if (detail != null && detail.getType() == SportCode.FOOTBALL
+                && (request.getStatusCode() == MatchStatus.ENDED
+                    || (before.status() == MatchStatus.ENDED && request.getStatusCode() == null))) {
+            saved = footballFinalizer.saveAdminFinish(match, detail, null, before.status() != MatchStatus.ENDED);
+        }
+        if (request.getStatusCode() != null) {
+            updateMatchStatusAndPublishEvent(match, request.getStatusCode(), saved);
+        }
+        if (saved != null && saved.getType() == SportCode.FOOTBALL) {
+            screenChanges.football(before, match, detail, saved, false);
+        } else if (saved != null && saved.getType() == SportCode.BASEBALL) {
+            screenChanges.baseball(before, match, detail, saved);
+        }
 
         log.info("경기 수정 완료 - matchId: {}", matchId);
     }
@@ -206,10 +228,6 @@ public class AdminMatchService {
             match.updateAwayScore(request.getAwayScore());
         }
 
-        if (request.getStatusCode() != null) {
-            updateMatchStatusAndPublishEvent(match, request.getStatusCode());
-        }
-
         if (request.getIsManual() != null) {
             // 수동 관리 경기의 경우에는 자동 관리 경기로 전환이 불가능하다.
             if (match.getDataOrigin() == DataOrigin.MANUAL && !request.getIsManual()) {
@@ -240,16 +258,13 @@ public class AdminMatchService {
         }
     }
 
-    private void updateMatchStatusAndPublishEvent(Match match, MatchStatus newStatus) {
+    private void updateMatchStatusAndPublishEvent(Match match, MatchStatus newStatus, MatchDetailDocument matchDetailDocument) {
 
         if (Objects.equals(match.getStatusCode(), newStatus)) {
             return;
         }
 
         match.updateStatus(newStatus);
-
-        MatchDetailDocument matchDetailDocument = matchDetailRepository.findById(match.getId())
-                .orElse(null);
 
         MatchStatusDisplayResponse matchStatusDisplayResponse = matchStatusDisplayResolver.resolve(match, matchDetailDocument);
         eventPublisher.publishMatchStatusChanged(match.getId(), newStatus, matchStatusDisplayResponse.getDisplayText());

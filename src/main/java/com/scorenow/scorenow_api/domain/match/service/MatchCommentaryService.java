@@ -2,6 +2,10 @@ package com.scorenow.scorenow_api.domain.match.service;
 
 
 import com.scorenow.scorenow_api.domain.match.document.MatchCommentaryDocument;
+import com.scorenow.scorenow_api.domain.match.document.MatchDetailDocument;
+import com.scorenow.scorenow_api.domain.match.dto.sse.MatchCommentaryChangedPayload;
+
+import java.util.Collections;
 import com.scorenow.scorenow_api.domain.match.dto.response.AdminMatchCommentaryResponse;
 import com.scorenow.scorenow_api.domain.match.realtime.MatchRealtimeEventPublisher;
 import com.scorenow.scorenow_api.domain.match.repository.MatchCommentaryRepository;
@@ -43,7 +47,7 @@ public class MatchCommentaryService {
 
         // 1. matchId 기반으로 Match, MatchDetailDocument 등록 여부 검증
         validateMatchExists(matchId);
-        validateMatchDetailDocumentExists(matchId);
+        MatchDetailDocument detail = findMatchDetail(matchId);
 
         // 2. mongoDB 에 저장할 MatchCommentaryDocument 인스턴스 생성 후 저장
         MatchCommentaryDocument commentary = MatchCommentaryDocument.builder()
@@ -61,6 +65,9 @@ public class MatchCommentaryService {
 
         // 4. 중계 멘트 변경 이벤트 발행
         eventPublisher.publishCommentaryChanged(matchId, savedCommentary.getId(), content, highlighted, imageUrl);
+        eventPublisher.publishMatchChanged(matchId, detail.getType(), Collections.singletonMap("commentary",
+                MatchCommentaryChangedPayload.builder().commentaryId(savedCommentary.getId()).content(content)
+                        .highlighted(highlighted).imageUrl(imageUrl).build()));
     }
 
     /**
@@ -74,14 +81,12 @@ public class MatchCommentaryService {
     }
 
     public void deleteCommentary(Long matchId, String commentaryId) {
-        if (!commentaryRepository.existsVisibleCommentary(matchId, commentaryId)) {
-            throw new BusinessException(ErrorCode.MATCH_COMMENTARY_NOT_FOUND);
-        }
-
-        matchDetailRepository.clearCurrentCommentaryIfMatches(matchId, commentaryId);
         if (!commentaryRepository.deleteVisibleCommentary(matchId, commentaryId)) {
             throw new BusinessException(ErrorCode.MATCH_COMMENTARY_NOT_FOUND);
         }
+        matchDetailRepository.clearCurrentCommentaryIfMatches(matchId, commentaryId)
+                .ifPresent(code -> eventPublisher.publishMatchChanged(matchId, code,
+                        Collections.singletonMap("commentary", null)));
     }
 
     private void validateMatchExists(Long matchId) {
@@ -90,8 +95,8 @@ public class MatchCommentaryService {
         }
     }
 
-    private void validateMatchDetailDocumentExists(Long matchId) {
-        matchDetailRepository.findById(matchId)
+    private MatchDetailDocument findMatchDetail(Long matchId) {
+        return matchDetailRepository.findById(matchId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.MATCH_DETAIL_NOT_FOUND));
     }
 }

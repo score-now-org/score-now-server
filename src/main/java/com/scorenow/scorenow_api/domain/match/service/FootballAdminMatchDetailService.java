@@ -9,6 +9,8 @@ import com.scorenow.scorenow_api.domain.match.dto.response.statusdisplay.MatchSt
 import com.scorenow.scorenow_api.domain.match.entity.Match;
 import com.scorenow.scorenow_api.domain.match.entity.MatchStatus;
 import com.scorenow.scorenow_api.domain.match.realtime.MatchRealtimeEventPublisher;
+import com.scorenow.scorenow_api.domain.match.realtime.MatchScreenChangePublisher;
+import com.scorenow.scorenow_api.domain.match.realtime.MatchScreenChangePublisher.State;
 import com.scorenow.scorenow_api.domain.match.repository.FootballMatchDetailRepository;
 import com.scorenow.scorenow_api.domain.match.repository.MatchDetailRepository;
 import com.scorenow.scorenow_api.domain.match.repository.jpa.MatchRepository;
@@ -34,6 +36,9 @@ public class FootballAdminMatchDetailService {
     private final FootballMatchDetailRepository footballMatchDetailRepository;
 
     private final MatchRealtimeEventPublisher eventPublisher;
+
+    private final MatchScreenChangePublisher screenChanges;
+    private final FootballMatchFinalizer finalizer;
     private final SportDetailEventProcessorRegistry eventProcessorRegistry;
 
     private final FootballClockDisplayTextResolver footballClockDisplayTextResolver;
@@ -85,7 +90,11 @@ public class FootballAdminMatchDetailService {
         Match match = findMatchByMatchId(matchId);
         MatchDetailDocument matchDetailDocument = findMatchDetailDocumentByMatchId(matchId);
 
-        updateMatchStatusAndPublishEvent(match, matchDetailDocument, request.getStatus());
+        State before = State.of(match, matchDetailDocument);
+        MatchDetailDocument savedDetail = request.getStatus() == MatchStatus.ENDED && before.status() != MatchStatus.ENDED
+                ? finalizer.saveAdminFinish(match, matchDetailDocument, null, true) : matchDetailDocument;
+        updateMatchStatusAndPublishEvent(match, savedDetail, request.getStatus());
+        screenChanges.football(before, match, matchDetailDocument, savedDetail, false);
     }
 
     /**
@@ -103,10 +112,15 @@ public class FootballAdminMatchDetailService {
             return;
         }
 
+        MatchDetailDocument detail = matchDetailRepository.findById(matchId).orElseGet(() ->
+                MatchDetailDocument.builder().id(matchId).type(SportCode.FOOTBALL).build());
+        State before = State.of(match, detail);
         match.updateHomeScore(request.getHomeScore());
         match.updateAwayScore(request.getAwayScore());
 
         eventPublisher.publishScoreChanged(matchId, request.getHomeScore(), request.getAwayScore());
+        MatchDetailDocument savedDetail = finalizer.saveAdminFinish(match, detail, null, false);
+        screenChanges.football(before, match, detail, savedDetail, false);
     }
 
     /**
@@ -185,13 +199,18 @@ public class FootballAdminMatchDetailService {
         MatchDetailDocument matchDetailDocument = findFootballMatchDetailDocumentByMatchId(matchId);
         FootballDetail footballDetail = resolveFootballDetail(matchDetailDocument.getSportDetail());
 
+        Match match = findMatchByMatchId(matchId);
+        State before = State.of(match, matchDetailDocument);
         FootballDetail newFootballDetail = footballDetail.withShootOutScore(request.toFootballShootOutScore());
         MatchDetailDocument newMatchDetailDocument = matchDetailDocument.withSportDetail(newFootballDetail);
 
         footballMatchDetailRepository.updateShootOutScore(matchId, newFootballDetail.getShootOutScore());
 
+        MatchDetailDocument savedDetail = finalizer.saveAdminFinish(match, newMatchDetailDocument,
+                newFootballDetail.getShootOutScore(), false);
         // 승부차기 점수 변경 이벤트 발행
-        eventProcessorRegistry.process(matchDetailDocument, newMatchDetailDocument);
+        eventProcessorRegistry.process(matchDetailDocument, savedDetail);
+        screenChanges.football(before, match, matchDetailDocument, savedDetail, false);
     }
 
     /**
@@ -212,6 +231,7 @@ public class FootballAdminMatchDetailService {
 
         validatePhaseTransition(newPhase, match.getStatusCode());
 
+        State before = State.of(match, matchDetailDocument);
         FootballDetail newFootballDetail = footballDetail.withFootballClock(FootballClock.startPhase(newPhase));
         MatchDetailDocument newMatchDetailDocument = matchDetailDocument.withSportDetail(newFootballDetail);
 
@@ -225,8 +245,12 @@ public class FootballAdminMatchDetailService {
         }
 
         if (newPhase == FootballPhase.FULL_TIME) {
+            MatchDetailDocument finished = finalizer.saveAdminFinish(match, matchDetailDocument, null, true);
+            var finishedDetail = resolveFootballDetail(finished.getSportDetail());
+            newMatchDetailDocument = finished.withSportDetail(finishedDetail.withFootballClock(newFootballDetail.getClock()));
             updateMatchStatusAndPublishEvent(match, newMatchDetailDocument, MatchStatus.ENDED);
         }
+        screenChanges.football(before, match, matchDetailDocument, newMatchDetailDocument, false);
     }
 
     /**
@@ -250,6 +274,9 @@ public class FootballAdminMatchDetailService {
         // 시간 보정 이벤트 발행
         String clockDisplayText = footballClockDisplayTextResolver.resolve(correctedClock);
         eventPublisher.publishFootballClockChanged(matchId, correctedClock, clockDisplayText);
+        Match match = findMatchByMatchId(matchId);
+        screenChanges.football(State.of(match, matchDetailDocument), match, matchDetailDocument,
+                matchDetailDocument.withSportDetail(footballDetail.withFootballClock(correctedClock)), true);
     }
 
     /**
@@ -268,6 +295,7 @@ public class FootballAdminMatchDetailService {
             return;
         }
 
+        Match match = findMatchByMatchId(matchId);
         FootballClock newClock = clock.pause();
         FootballDetail newFootballDetail = footballDetail.withFootballClock(newClock);
         MatchDetailDocument newMatchDetailDocument = matchDetailDocument.withSportDetail(newFootballDetail);
@@ -275,6 +303,8 @@ public class FootballAdminMatchDetailService {
         footballMatchDetailRepository.updateClock(matchId, newClock);
 
         eventProcessorRegistry.process(matchDetailDocument, newMatchDetailDocument);
+        screenChanges.football(State.of(match, matchDetailDocument), match, matchDetailDocument,
+                newMatchDetailDocument, false);
     }
 
     /**
@@ -310,6 +340,8 @@ public class FootballAdminMatchDetailService {
         footballMatchDetailRepository.updateClock(matchId, newClock);
 
         eventProcessorRegistry.process(matchDetailDocument, newMatchDetailDocument);
+        screenChanges.football(State.of(match, matchDetailDocument), match, matchDetailDocument,
+                newMatchDetailDocument, false);
     }
 
     private Match findMatchByMatchId(Long matchId) {

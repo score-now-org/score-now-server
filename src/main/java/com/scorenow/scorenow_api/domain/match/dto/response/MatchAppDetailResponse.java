@@ -4,6 +4,9 @@ import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.scorenow.scorenow_api.domain.league.service.standings.model.TeamStandingSummary;
 import com.scorenow.scorenow_api.domain.match.document.MatchDetailDocument;
+import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballFinalResult.FinishType;
+import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballFinalResult.Score;
+import com.scorenow.scorenow_api.domain.match.model.FootballAppScore;
 import com.scorenow.scorenow_api.domain.match.dto.response.statusdisplay.MatchStatusDisplayResponse;
 import com.scorenow.scorenow_api.domain.match.entity.Match;
 import com.scorenow.scorenow_api.domain.match.model.MatchAppScorePolicy;
@@ -29,6 +32,8 @@ public record MatchAppDetailResponse(
         TeamResponse awayTeam,
         @JsonInclude(JsonInclude.Include.ALWAYS) Integer homeScore,
         @JsonInclude(JsonInclude.Include.ALWAYS) Integer awayScore,
+        @JsonInclude(JsonInclude.Include.ALWAYS) Score shootOutScore,
+        @JsonInclude(JsonInclude.Include.ALWAYS) FinishType finishType,
         String statusCode,
         String statusName,
         String currentCommentary,
@@ -53,6 +58,7 @@ public record MatchAppDetailResponse(
             MatchAppSportDetailResponse sportDetail,
             List<MatchOddsCategoryResponse> odds) {
 
+        FootballAppScore football = FootballAppScore.from(match, matchDetail);
         return new MatchAppDetailResponse(
                 match.getId(),
                 resolveSportCode(match, matchDetail),
@@ -65,6 +71,8 @@ public record MatchAppDetailResponse(
                 TeamResponse.from(match.getAwayId(), match.getAwayTeam(), awayTeamStandings),
                 MatchAppScorePolicy.resolveScore(match.getStatusCode(), match.getHomeScore()),
                 MatchAppScorePolicy.resolveScore(match.getStatusCode(), match.getAwayScore()),
+                football.shootOutScore(),
+                football.finishType(),
                 match.getStatusCode().name(),
                 match.getStatusCode().getDescription(),
                 resolveCurrentCommentary(matchDetail),

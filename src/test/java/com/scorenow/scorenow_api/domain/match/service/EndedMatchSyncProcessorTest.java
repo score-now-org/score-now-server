@@ -1,10 +1,14 @@
 package com.scorenow.scorenow_api.domain.match.service;
 
 import com.scorenow.scorenow_api.domain.common.enums.DataOrigin;
+import com.scorenow.scorenow_api.domain.match.document.MatchDetailDocument;
+import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballDetail;
+import com.scorenow.scorenow_api.domain.match.repository.MatchDetailRepository;
 import com.scorenow.scorenow_api.domain.match.dto.MatchSyncLeagueTarget;
 import com.scorenow.scorenow_api.domain.match.entity.Match;
 import com.scorenow.scorenow_api.domain.match.entity.MatchStatus;
 import com.scorenow.scorenow_api.domain.match.realtime.MatchRealtimeEventPublisher;
+import com.scorenow.scorenow_api.domain.match.realtime.MatchScreenChangePublisher;
 import com.scorenow.scorenow_api.domain.match.repository.jpa.MatchRepository;
 import com.scorenow.scorenow_api.domain.sport.model.SportCode;
 import com.scorenow.scorenow_api.domain.team.entity.Team;
@@ -19,7 +23,6 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.mockito.InjectMocks;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -41,7 +44,6 @@ class EndedMatchSyncProcessorTest {
     private static final Long MATCH_ID = 10L;
     private static final String EXTERNAL_MATCH_ID = "api-1000";
 
-    @InjectMocks
     private EndedMatchSyncProcessor processor;
 
     @Mock
@@ -51,8 +53,25 @@ class EndedMatchSyncProcessorTest {
     @Mock
     private TeamExternalLookupService teamExternalLookupService;
 
+    @Mock
+    private MatchDetailRepository detailRepository;
+
+    @Mock
+    private MatchScreenChangePublisher screenChanges;
+
     @BeforeEach
     void 트랜잭션_동기화를_시작한다() {
+        processor = new EndedMatchSyncProcessor(matchRepository, eventPublisher, teamExternalLookupService,
+                new FootballMatchFinalizer(detailRepository, eventPublisher, null, screenChanges, null), detailRepository, screenChanges);
+        var document = new java.util.concurrent.atomic.AtomicReference<>(MatchDetailDocument.builder()
+                .id(MATCH_ID).type(SportCode.FOOTBALL).sportDetail(FootballDetail.empty()).build());
+        org.mockito.Mockito.lenient().when(detailRepository.findById(MATCH_ID))
+                .thenAnswer(invocation -> Optional.of(document.get()));
+        org.mockito.Mockito.lenient().doAnswer(invocation -> {
+            document.set(document.get().withSportDetail(invocation.getArgument(2)));
+            return null;
+        }).when(detailRepository).updateSnapshotDetail(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
         TransactionSynchronizationManager.initSynchronization();
     }
 
@@ -167,7 +186,10 @@ class EndedMatchSyncProcessorTest {
     void 동일한_상태와_점수는_갱신하지_않는다() {
         givenMatch(MatchStatus.ENDED);
 
-        assertThat(processor.process(leagueTarget(SportCode.FOOTBALL), event(MatchStatus.ENDED, "1-0"))).isFalse();
+        var target = leagueTarget(SportCode.FOOTBALL);
+        var input = event(MatchStatus.ENDED, "1-0");
+        processor.process(target, input);
+        assertThat(processor.process(target, input)).isFalse();
 
         then(eventPublisher).shouldHaveNoInteractions();
     }
@@ -283,6 +305,12 @@ class EndedMatchSyncProcessorTest {
         event.setLeague(league);
         event.setTimeStatus(status.getCode());
         event.setSs(ss);
+        com.scorenow.scorenow_api.external.betsapi.dto.BetsScorePair pair =
+                com.scorenow.scorenow_api.external.betsapi.dto.BetsScorePair.parse(ss);
+        if (pair != null) {
+            event.setScores(Map.of("2", new com.scorenow.scorenow_api.external.betsapi.dto.BetsScorePair.PeriodScore(
+                    String.valueOf(pair.home()), String.valueOf(pair.away()))));
+        }
         return event;
     }
 

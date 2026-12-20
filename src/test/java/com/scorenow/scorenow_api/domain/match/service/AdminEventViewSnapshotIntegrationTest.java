@@ -24,6 +24,7 @@ import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.Foot
 import com.scorenow.scorenow_api.domain.match.entity.Match;
 import com.scorenow.scorenow_api.domain.match.entity.MatchStatus;
 import com.scorenow.scorenow_api.domain.match.realtime.MatchRealtimeEventPublisher;
+import com.scorenow.scorenow_api.domain.match.realtime.MatchScreenChangePublisher;
 import com.scorenow.scorenow_api.domain.match.redis.InplayRedisService;
 import com.scorenow.scorenow_api.domain.match.repository.BaseballMatchDetailRepository;
 import com.scorenow.scorenow_api.domain.match.repository.FootballMatchDetailRepository;
@@ -136,6 +137,8 @@ class AdminEventViewSnapshotIntegrationTest {
     @Autowired private EntityManager entityManager;
     @Autowired private PlatformTransactionManager transactions;
 
+    @MockBean private MatchScreenChangePublisher screenChanges;
+    @MockBean private FootballMatchFinalizer finalizer;
     @MockBean private MatchDetailRepository detailRepository;
     @MockBean private FootballMatchDetailRepository footballDetails;
     @MockBean private BaseballMatchDetailRepository baseballDetails;

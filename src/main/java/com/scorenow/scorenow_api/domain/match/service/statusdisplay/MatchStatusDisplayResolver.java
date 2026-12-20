@@ -1,11 +1,13 @@
 package com.scorenow.scorenow_api.domain.match.service.statusdisplay;
 
 import com.scorenow.scorenow_api.domain.match.document.MatchDetailDocument;
+import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballDetail;
 import com.scorenow.scorenow_api.domain.match.dto.response.statusdisplay.EndedStatusDisplayDetailResponse;
 import com.scorenow.scorenow_api.domain.match.dto.response.statusdisplay.MatchStatusDisplayResponse;
 import com.scorenow.scorenow_api.domain.match.entity.Match;
 import com.scorenow.scorenow_api.domain.match.entity.MatchResult;
 import com.scorenow.scorenow_api.domain.match.entity.MatchStatus;
+import com.scorenow.scorenow_api.domain.match.model.FootballAppScore;
 import com.scorenow.scorenow_api.domain.match.service.sportdetail.result.MatchResultResolverRegistry;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -57,9 +59,26 @@ public class MatchStatusDisplayResolver {
                 .build();
 
         return MatchStatusDisplayResponse.builder()
-                .displayText(matchResult.getDescription())
+                .displayText(endedDisplayText(match, matchDetailDocument, matchResult))
                 .detail(endedStatusDisplayDetailResponse)
                 .build();
+    }
+
+    private String endedDisplayText(Match match, MatchDetailDocument detail, MatchResult result) {
+        if (detail.getSportDetail() instanceof FootballDetail football
+                && football.getFinalResult() != null) {
+            var finishType = FootballAppScore.from(match, detail).finishType();
+            if (finishType == null || result == MatchResult.UNKNOWN) {
+                return MatchStatus.ENDED.getDescription();
+            }
+            return switch (finishType) {
+                case PENALTY_SHOOTOUT -> MatchResult.DRAW.getDescription();
+                case EXTRA_TIME -> result == MatchResult.DRAW
+                        ? result.getDescription() : "연장 " + result.getDescription();
+                case REGULATION -> result.getDescription();
+            };
+        }
+        return result.getDescription();
     }
 
     private MatchStatusDisplayResponse toStatusDisplayResponse(MatchStatus status) {

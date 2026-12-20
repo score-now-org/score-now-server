@@ -1,5 +1,6 @@
 package com.scorenow.scorenow_api.domain.match.service;
 
+import com.scorenow.scorenow_api.domain.match.realtime.MatchScreenChangePublisher;
 import com.scorenow.scorenow_api.domain.match.document.MatchDetailDocument;
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.baseball.BaseballBase;
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.baseball.BaseballBaseStates;
@@ -51,6 +52,7 @@ class BaseballAdminMatchDetailServiceTest {
     @InjectMocks
     private BaseballAdminMatchDetailService service;
 
+    @Mock private MatchScreenChangePublisher screenChanges;
     @Mock
     private MatchRepository matchRepository;
     @Mock

@@ -3,6 +3,8 @@ package com.scorenow.scorenow_api.domain.match.service.sportdetail.normalizer;
 import com.scorenow.scorenow_api.domain.common.enums.DataOrigin;
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.baseball.BaseballDetail;
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballDetail;
+import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballFinalResult.Source;
+import com.scorenow.scorenow_api.domain.match.dto.sync.FootballFinishInput;
 import com.scorenow.scorenow_api.domain.match.dto.sync.MatchDetailSyncSnapshot;
 import com.scorenow.scorenow_api.domain.match.dto.sync.MatchDetailSyncStadium;
 import com.scorenow.scorenow_api.domain.match.entity.MatchStatus;
@@ -19,6 +21,7 @@ public final class BetsViewSnapshotMapper {
             Long matchId, SportCode sportCode, BetsFootballViewResponse.ViewResult result,
             MatchDetailSyncStadium stadium, FootballDetail detail) {
         BetsScorePair score = BetsScorePair.parse(result.getSs());
+        MatchStatus status = MatchStatus.fromCode(result.getTimeStatus());
         return new MatchDetailSyncSnapshot(
                 DataOrigin.BETS,
                 sportCode,
@@ -28,9 +31,12 @@ public final class BetsViewSnapshotMapper {
                 result.getAwayTeam() == null ? null : result.getAwayTeam().getId(),
                 score == null ? null : score.home(),
                 score == null ? null : score.away(),
-                MatchStatus.fromCode(result.getTimeStatus()),
+                status,
                 stadium,
-                detail
+                detail,
+                status == MatchStatus.ENDED
+                        ? FootballFinishInput.from(result.getScores(), result.getSs(), result.getTimer(), Source.VIEW)
+                        : null
         );
     }
 

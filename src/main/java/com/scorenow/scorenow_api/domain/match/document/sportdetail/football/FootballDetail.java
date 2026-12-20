@@ -15,6 +15,7 @@ public class FootballDetail implements SportDetail {
 
     /* 승부차기 */
     private FootballShootOutScore shootOutScore;
+    private FootballFinalResult finalResult;
 
     /* 경기 시간 관련 */
     private FootballClock clock;

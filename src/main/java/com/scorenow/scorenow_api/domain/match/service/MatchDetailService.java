@@ -12,6 +12,8 @@ import com.scorenow.scorenow_api.domain.match.dto.sync.MatchDetailSyncStadium;
 import com.scorenow.scorenow_api.domain.match.entity.Match;
 import com.scorenow.scorenow_api.domain.match.entity.MatchStatus;
 import com.scorenow.scorenow_api.domain.match.realtime.MatchRealtimeEventPublisher;
+import com.scorenow.scorenow_api.domain.match.realtime.MatchScreenChangePublisher;
+import com.scorenow.scorenow_api.domain.match.realtime.MatchScreenChangePublisher.State;
 import com.scorenow.scorenow_api.domain.match.repository.MatchDetailRepository;
 import com.scorenow.scorenow_api.domain.match.repository.jpa.MatchRepository;
 import com.scorenow.scorenow_api.domain.match.service.sportdetail.processor.SportDetailEventProcessorRegistry;
@@ -48,6 +50,8 @@ public class MatchDetailService {
 
     private final MatchStatusDisplayResolver matchStatusDisplayResolver;
     private final TeamExternalLookupService teamExternalLookupService;
+    private final FootballMatchFinalizer footballMatchFinalizer;
+    private final MatchScreenChangePublisher screenChanges;
 
     @Transactional
     public void updateInplayMatchDetail(MatchDetailSyncSnapshot snapshot) {
@@ -58,7 +62,20 @@ public class MatchDetailService {
         Match inplayMatch = matchRepository.findByIdForUpdate(matchId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.MATCH_NOT_FOUND));
 
-        if (inplayMatch.getStatusCode() != MatchStatus.IN_PLAY || inplayMatch.isManual()) {
+        if (inplayMatch.isManual()) {
+            return;
+        }
+        MatchStatus currentStatus = inplayMatch.getStatusCode();
+        if (snapshot.footballFinish() != null
+                && (currentStatus == MatchStatus.IN_PLAY || currentStatus == MatchStatus.ENDED)) {
+            if (currentStatus == MatchStatus.IN_PLAY) {
+                updateStadium(inplayMatch, snapshot);
+            }
+            footballMatchFinalizer.finish(inplayMatch, snapshot.footballFinish(),
+                    currentStatus == MatchStatus.IN_PLAY ? resolveFootballDetail(snapshot.sportDetail()) : null);
+            return;
+        }
+        if (currentStatus != MatchStatus.IN_PLAY) {
             return;
         }
 
@@ -85,23 +102,10 @@ public class MatchDetailService {
                 .sportDetail(mergedSportDetail)
                 .build();
 
+        State before = State.of(inplayMatch, currentMatchDetailDocument);
         updateMatchScoreAndPublishEvent(inplayMatch, snapshot.homeScore(), snapshot.awayScore());
 
-        // 경기장 정보 생성 및 변경 (로컬 캐시 활용 + 더티체킹)
-        MatchDetailSyncStadium stadium = snapshot.stadium();
-        if (stadium != null) {
-            Long stadiumId = stadiumCacheService.getOrCreateStadiumId(
-                    dataOrigin,
-                    snapshot.externalSportId(),
-                    stadium.externalId(),
-                    stadium.name(),
-                    stadium.city());
-
-            // 경기 정보에 경기장 정보가 할당되어 있지 않은 경우에만 할당
-            if (inplayMatch.isStadiumEmpty()) {
-                inplayMatch.updateStadiumId(stadiumId);
-            }
-        }
+        updateStadium(inplayMatch, snapshot);
 
         // 종목 상세 : 종목별 상세 정보 업데이트 및 이벤트 발행
         eventProcessorRegistry.process(currentMatchDetailDocument, newMatchDetailDocument);
@@ -116,12 +120,36 @@ public class MatchDetailService {
                 snapshot.status()
         );
 
+        if (sportCode == SportCode.FOOTBALL) {
+            screenChanges.football(before, inplayMatch, currentMatchDetailDocument, newMatchDetailDocument, false);
+        } else if (sportCode == SportCode.BASEBALL) {
+            screenChanges.baseball(before, inplayMatch, currentMatchDetailDocument, newMatchDetailDocument);
+        }
+
         log.info("✅ 경기 상세 데이터(MySQL & MongoDB) 동기화 완료. dataOrigin:{} sportCode:{} matchId:{}, apiMatchId:{}",
                 dataOrigin,
                 sportCode,
                 inplayMatch.getId(),
                 inplayMatch.getApiMatchId()
         );
+    }
+
+    private void updateStadium(Match inplayMatch, MatchDetailSyncSnapshot snapshot) {
+        // 경기장 정보 생성 및 변경 (로컬 캐시 활용 + 더티체킹)
+        MatchDetailSyncStadium stadium = snapshot.stadium();
+        if (stadium != null) {
+            Long stadiumId = stadiumCacheService.getOrCreateStadiumId(
+                    snapshot.dataOrigin(),
+                    snapshot.externalSportId(),
+                    stadium.externalId(),
+                    stadium.name(),
+                    stadium.city());
+
+            // 경기 정보에 경기장 정보가 할당되어 있지 않은 경우에만 할당
+            if (inplayMatch.isStadiumEmpty()) {
+                inplayMatch.updateStadiumId(stadiumId);
+            }
+        }
     }
 
     private SportDetail mergeSportDetail(
@@ -148,9 +176,13 @@ public class MatchDetailService {
                 currentBaseballDetail.getInningScores(),
                 newBaseballDetail.getInningScores()
         );
-        BaseballHalfInning mergedCurrentHalfInning = mergedInningScores == null
-                ? currentBaseballDetail.getCurrentHalfInning()
-                : mergedInningScores.resolveCurrentHalfInning();
+        BaseballHalfInning incomingHalf = newBaseballDetail.getCurrentHalfInning();
+        BaseballHalfInning mergedCurrentHalfInning = incomingHalf == null ? currentBaseballDetail.getCurrentHalfInning() : incomingHalf;
+        BaseballHalfInning latestRecorded = mergedInningScores == null ? null : mergedInningScores.resolveCurrentHalfInning();
+        if (latestRecorded != null
+                && (mergedCurrentHalfInning == null || latestRecorded.ordinal() > mergedCurrentHalfInning.ordinal())) {
+            mergedCurrentHalfInning = latestRecorded;
+        }
 
         BaseballDetail merged = currentBaseballDetail;
         if (mergedInningScores != null) {
@@ -248,7 +280,7 @@ public class MatchDetailService {
     static FootballDetail mergeFootballDetail(SportDetail currentSportDetail, SportDetail newSportDetail) {
         FootballDetail currentFootballDetail = resolveFootballDetail(currentSportDetail);
         FootballDetail newFootballDetail = resolveFootballDetail(newSportDetail);
-        return FootballDetail.builder()
+        return currentFootballDetail.toBuilder()
                 .shootOutScore(resolveIncomingOrCurrent(currentFootballDetail.getShootOutScore(), newFootballDetail.getShootOutScore()))
                 .clock(resolveIncomingOrCurrent(currentFootballDetail.getClock(), newFootballDetail.getClock()))
                 .additionalTime(mergeAdditionalTime(currentFootballDetail.getAdditionalTime(), newFootballDetail.getAdditionalTime()))

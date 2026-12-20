@@ -1,6 +1,7 @@
 package com.scorenow.scorenow_api.domain.match.controller;
 
 import com.scorenow.scorenow_api.domain.match.realtime.MatchSseEmitterRegistry;
+import com.scorenow.scorenow_api.domain.match.realtime.MatchSseEmitterRegistry.Format;
 import com.scorenow.scorenow_api.global.exception.BusinessException;
 import com.scorenow.scorenow_api.global.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
@@ -24,13 +25,22 @@ public class MatchRealtimeController {
 
     @GetMapping(value = "/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter subscribe(@RequestParam List<Long> matchIds) {
+        return subscribe(matchIds, Format.EVENTS);
+    }
+
+    @GetMapping(value = "/changes", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter subscribeChanges(@RequestParam List<Long> matchIds) {
+        return subscribe(matchIds, Format.CHANGES);
+    }
+
+    private SseEmitter subscribe(List<Long> matchIds, Format format) {
         validateMatchIds(matchIds);
 
         List<Long> uniqueMatchIds = matchIds.stream()
                 .distinct()
                 .toList();
 
-        return registry.register(uniqueMatchIds);
+        return registry.register(uniqueMatchIds, format);
     }
 
     private void validateMatchIds(List<Long> matchIds) {

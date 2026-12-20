@@ -6,6 +6,7 @@ import com.scorenow.scorenow_api.domain.match.document.sportdetail.SportDetail;
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.baseball.BaseballDetail;
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballDetail;
 import com.scorenow.scorenow_api.domain.match.repository.MatchDetailRepository;
+import com.scorenow.scorenow_api.domain.sport.model.SportCode;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
@@ -53,7 +54,7 @@ public class MatchDetailRepositoryImpl implements MatchDetailRepository {
     }
 
     @Override
-    public void clearCurrentCommentaryIfMatches(Long matchId, String commentaryId) {
+    public Optional<SportCode> clearCurrentCommentaryIfMatches(Long matchId, String commentaryId) {
         Query query = new Query(Criteria.where("_id").is(matchId)
                 .and("currentCommentaryId").is(commentaryId));
         Update update = new Update()
@@ -62,7 +63,8 @@ public class MatchDetailRepositoryImpl implements MatchDetailRepository {
                 .set("currentCommentaryHighlighted", false)
                 .set("updated_at", LocalDateTime.now());
 
-        mongoTemplate.updateFirst(query, update, MatchDetailDocument.class);
+        return Optional.ofNullable(mongoTemplate.findAndModify(query, update, MatchDetailDocument.class))
+                .map(MatchDetailDocument::getType);
     }
 
     @Override
@@ -101,6 +103,9 @@ public class MatchDetailRepositoryImpl implements MatchDetailRepository {
     }
 
     private void updateFootballSnapshot(Update update, FootballDetail incoming, FootballDetail merged) {
+        if (incoming.getFinalResult() != null) {
+            update.set("sportDetail.finalResult", merged.getFinalResult());
+        }
         if (incoming.getClock() != null) {
             update.set("sportDetail.clock", merged.getClock());
         }

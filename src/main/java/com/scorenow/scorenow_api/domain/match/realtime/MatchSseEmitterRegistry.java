@@ -1,6 +1,8 @@
 package com.scorenow.scorenow_api.domain.match.realtime;
 
 import lombok.Getter;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.MediaType;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -26,7 +28,9 @@ public class MatchSseEmitterRegistry {
     // Emitter 가 구독하고 있는 matchId 목록을 저장하기 위한 용도
     private final Map<SseEmitter, SseConnection> connectionsByEmitter = new ConcurrentHashMap<>();
 
-    public SseEmitter register(List<Long> matchIds) {
+    public enum Format { EVENTS, CHANGES }
+
+    public SseEmitter register(List<Long> matchIds, Format format) {
         SseEmitter emitter = new SseEmitter(SSE_TIMEOUT_MILLIS);
 
         Set<Long> uniqueMatchIds = ConcurrentHashMap.newKeySet();
@@ -36,7 +40,8 @@ public class MatchSseEmitterRegistry {
                 UUID.randomUUID().toString(),
                 emitter,
                 uniqueMatchIds,
-                Instant.now()
+                Instant.now(),
+                format
         );
 
         // 1. Emitter 가 구독하는 connection 추가
@@ -66,19 +71,27 @@ public class MatchSseEmitterRegistry {
         emitter.onError(error -> deregisterAndLog(emitter, "error", error));
 
         // 3. 연결 완료 이벤트 전송
-        sendConnectedEvent(emitter, uniqueMatchIds);
+        sendConnectedEvent(emitter, uniqueMatchIds, format);
 
         return emitter;
     }
 
     public void sendToMatch(Long matchId, String eventName, Object data) {
+        sendToMatch(matchId, eventName, data, Format.EVENTS);
+    }
+
+    public void sendToMatch(Long matchId, String eventName, Object data, Format format) {
         Set<SseEmitter> emitters = emittersByMatchId.getOrDefault(matchId, Collections.emptySet());
 
         for (SseEmitter emitter : emitters) {
+            SseConnection connection = connectionsByEmitter.get(emitter);
+            if (connection == null || connection.getFormat() != format) {
+                continue;
+            }
             try {
                 emitter.send(SseEmitter.event()
                         .name(eventName)
-                        .data(data));
+                        .data(data, format == Format.CHANGES ? MediaType.APPLICATION_JSON : null));
             } catch (IOException | IllegalStateException e) {
                 deregisterAndLog(emitter, "send_failed:" + eventName, e);
             }
@@ -86,29 +99,28 @@ public class MatchSseEmitterRegistry {
     }
 
     public void sendPingToAll() {
-        Set<SseEmitter> emitters = connectionsByEmitter.keySet();
-
-        for (SseEmitter emitter : emitters) {
+        for (SseConnection connection : connectionsByEmitter.values()) {
+            SseEmitter emitter = connection.getEmitter();
             try {
                 emitter.send(SseEmitter.event()
                         .name(PING.name())
                         .data(Map.of(
                                 "type", PING.name()
-                        )));
+                        ), connection.getFormat() == Format.CHANGES ? MediaType.APPLICATION_JSON : null));
             } catch (IOException | IllegalStateException e) {
                 deregisterAndLog(emitter, "send_failed:" + PING.name(), e);
             }
         }
     }
 
-    private void sendConnectedEvent(SseEmitter emitter, Set<Long> matchIds) {
+    private void sendConnectedEvent(SseEmitter emitter, Set<Long> matchIds, Format format) {
         try {
             emitter.send(SseEmitter.event()
                     .name(CONNECTED.name())
                     .data(Map.of(
                             "type", CONNECTED.name(),
                             "matchIds", matchIds
-                    )));
+                    ), format == Format.CHANGES ? MediaType.APPLICATION_JSON : null));
         } catch (IOException | IllegalStateException e) {
             deregisterAndLog(emitter, "send_failed:" + CONNECTED.name(), e);
         }
@@ -158,18 +170,14 @@ public class MatchSseEmitterRegistry {
 
 
     @Getter
+    @RequiredArgsConstructor
     private static class SseConnection {
         private final String connectionId;
         private final SseEmitter emitter;
         private final Set<Long> matchIds;
         private final Instant connectedAt;
 
-        public SseConnection(String connectionId, SseEmitter emitter, Set<Long> matchIds, Instant connectedAt) {
-            this.connectionId = connectionId;
-            this.emitter = emitter;
-            this.matchIds = matchIds;
-            this.connectedAt = connectedAt;
-        }
+        private final Format format;
 
         private List<Long> sortedMatchIds() {
             return matchIds.stream()

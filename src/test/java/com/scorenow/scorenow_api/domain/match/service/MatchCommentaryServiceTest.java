@@ -21,6 +21,8 @@ import com.scorenow.scorenow_api.global.exception.ErrorCode;
 import com.scorenow.scorenow_api.global.exception.GlobalExceptionHandler;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -38,6 +40,8 @@ import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -209,14 +213,19 @@ class MatchCommentaryServiceTest {
         verifyNoInteractions(eventPublisher);
     }
 
-    @Test
-    void 현재_중계글_삭제는_문서를_제거하고_앱_목록과_상세의_표시를_비운다() {
-        MatchDetailDocument storedDetail = createMatchDetailDocument();
+    @ParameterizedTest
+    @EnumSource(value = SportCode.class, names = {"FOOTBALL", "BASEBALL"})
+    void 현재_중계글_삭제는_문서를_제거하고_앱_목록과_상세의_표시를_비운다(SportCode sportCode) {
+        MatchDetailDocument storedDetail = matchDetailRepository.save(MatchDetailDocument.builder().type(sportCode).build());
         Long matchId = storedDetail.getId();
         given(matchRepository.existsById(matchId)).willReturn(true);
         matchCommentaryService.saveCommentary(matchId, "이전 중계 멘트", true, true, null);
         matchCommentaryService.saveCommentary(matchId, "현재 중계 멘트", true, true, null);
         String currentId = storedDetail.getCurrentCommentaryId();
+        verify(eventPublisher).publishCommentaryChanged(matchId, currentId, "현재 중계 멘트", true, null);
+        verify(eventPublisher, org.mockito.Mockito.times(2)).publishMatchChanged(
+                org.mockito.ArgumentMatchers.eq(matchId), org.mockito.ArgumentMatchers.eq(sportCode),
+                org.mockito.ArgumentMatchers.argThat(map -> map.get("commentary") != null));
         clearInvocations(eventPublisher);
 
         matchCommentaryService.deleteCommentary(matchId, currentId);
@@ -242,11 +251,13 @@ class MatchCommentaryServiceTest {
         assertThat(itemResponse.getIsCurrentCommentaryHighlighted()).isNull();
         assertThat(detailResponse.currentCommentary()).isNull();
         assertThat(detailResponse.isCurrentCommentaryHighlighted()).isNull();
-        verifyNoInteractions(eventPublisher);
+        verify(eventPublisher).publishMatchChanged(matchId, sportCode,
+                java.util.Collections.singletonMap("commentary", null));
+        verifyNoMoreInteractions(eventPublisher);
     }
 
     private MatchDetailDocument createMatchDetailDocument() {
-        return matchDetailRepository.save(MatchDetailDocument.builder().build());
+        return matchDetailRepository.save(MatchDetailDocument.builder().type(SportCode.FOOTBALL).build());
     }
 
 }

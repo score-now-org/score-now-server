@@ -1,6 +1,7 @@
 package com.scorenow.scorenow_api.external.betsapi.dto;
 
 import java.util.List;
+import java.util.Map;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.scorenow.scorenow_api.domain.common.enums.DataOrigin;
@@ -34,6 +35,9 @@ public class BetsEventResponse {
         private BetsEventResponse.Team home;
         private BetsEventResponse.Team away;
         private String ss;
+
+        private Map<String, BetsScorePair.PeriodScore> scores;
+        private BetsFootballViewResponse.Timer timer;
 
         @JsonProperty("bet365_id")
         private String bet365Id;

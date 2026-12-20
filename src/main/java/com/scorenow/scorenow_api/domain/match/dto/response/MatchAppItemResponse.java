@@ -4,6 +4,9 @@ import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.scorenow.scorenow_api.domain.league.service.standings.model.TeamStandingSummary;
 import com.scorenow.scorenow_api.domain.match.document.MatchDetailDocument;
+import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballFinalResult.FinishType;
+import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballFinalResult.Score;
+import com.scorenow.scorenow_api.domain.match.model.FootballAppScore;
 import com.scorenow.scorenow_api.domain.match.dto.response.statusdisplay.MatchStatusDisplayResponse;
 import com.scorenow.scorenow_api.domain.match.entity.Match;
 import com.scorenow.scorenow_api.domain.match.model.MatchAppScorePolicy;
@@ -48,6 +51,12 @@ public class MatchAppItemResponse {
     @JsonInclude(JsonInclude.Include.ALWAYS)
     @Schema(description = "어웨이팀 점수. 연기·취소 경기이면 null입니다.", example = "0", nullable = true)
     private Integer awayScore;
+
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    private Score shootOutScore;
+
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    private FinishType finishType;
 
     @Schema(
             description = "경기 상태 코드",
@@ -178,6 +187,7 @@ public class MatchAppItemResponse {
             MatchAppSportLiveSummaryResponse sportLiveSummary,
             List<MatchOddsCategoryResponse> odds) {
 
+        FootballAppScore football = FootballAppScore.from(match, matchDetail);
         return MatchAppItemResponse.builder()
                 .id(match.getId())
                 .sportCode(sportCode)
@@ -187,6 +197,8 @@ public class MatchAppItemResponse {
                 .awayTeam(TeamResponse.from(match.getAwayId(), match.getAwayTeam(), awayTeamStandings))
                 .homeScore(MatchAppScorePolicy.resolveScore(match.getStatusCode(), match.getHomeScore()))
                 .awayScore(MatchAppScorePolicy.resolveScore(match.getStatusCode(), match.getAwayScore()))
+                .shootOutScore(football.shootOutScore())
+                .finishType(football.finishType())
                 .statusCode(match.getStatusCode().name())
                 .statusName(match.getStatusCode().getDescription())
                 .currentCommentary(resolveCurrentCommentary(matchDetail))
