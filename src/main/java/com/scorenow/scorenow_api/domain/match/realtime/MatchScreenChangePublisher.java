@@ -35,6 +35,12 @@ public class MatchScreenChangePublisher {
     private final MatchStatusDisplayResolver statusDisplay;
     private final FootballClockDisplayTextResolver clockDisplay;
 
+    public void statusChanged(Match match, MatchDetailDocument detail) {
+        State state = State.of(match, detail);
+        publisher.publishMatchChanged(match.getId(), detail.getType(),
+                Map.of("scoreboard", scoreboard(state, match, detail)));
+    }
+
     public void football(State before, Match match, MatchDetailDocument oldDetail, MatchDetailDocument savedDetail,
             boolean clockCorrected) {
         State after = State.of(match, savedDetail);

@@ -23,6 +23,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -39,6 +40,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
@@ -254,6 +258,75 @@ class MatchCommentaryServiceTest {
         verify(eventPublisher).publishMatchChanged(matchId, sportCode,
                 java.util.Collections.singletonMap("commentary", null));
         verifyNoMoreInteractions(eventPublisher);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void 현재_멘트_삭제가_중간에_실패하면_같은_요청으로_재시도한다(boolean failClearing) {
+        var detail = createMatchDetailDocument();
+        Long matchId = detail.getId();
+        given(matchRepository.existsById(matchId)).willReturn(true);
+        matchCommentaryService.saveCommentary(matchId, "현재 멘트", true, true, null);
+        String commentaryId = detail.getCurrentCommentaryId();
+        clearInvocations(eventPublisher);
+
+        var detailStore = spy(matchDetailRepository);
+        var commentaryStore = spy(matchCommentaryRepository);
+        if (failClearing) {
+            doThrow(new IllegalStateException("detail write failed")).doCallRealMethod()
+                    .when(detailStore).clearCurrentCommentaryIfMatches(matchId, commentaryId);
+        } else {
+            doThrow(new IllegalStateException("commentary delete failed")).doCallRealMethod()
+                    .when(commentaryStore).deleteVisibleCommentary(matchId, commentaryId);
+        }
+        var service = new MatchCommentaryService(
+                commentaryStore, detailStore, matchRepository, fileStorage, eventPublisher);
+
+        assertThatThrownBy(() -> service.deleteCommentary(matchId, commentaryId))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(service.getCommentariesByMatchId(matchId))
+                .extracting(AdminMatchCommentaryResponse::getCommentaryId).containsExactly(commentaryId);
+        if (failClearing) {
+            assertThat(detail.getCurrentCommentary()).isEqualTo("현재 멘트");
+            verifyNoInteractions(eventPublisher);
+        } else {
+            assertThat(detail.getCurrentCommentary()).isNull();
+            verify(eventPublisher).publishMatchChanged(matchId, SportCode.FOOTBALL,
+                    java.util.Collections.singletonMap("commentary", null));
+        }
+
+        service.deleteCommentary(matchId, commentaryId);
+
+        assertThat(detail.getCurrentCommentary()).isNull();
+        assertThat(service.getCommentariesByMatchId(matchId)).isEmpty();
+        verify(eventPublisher).publishMatchChanged(matchId, SportCode.FOOTBALL,
+                java.util.Collections.singletonMap("commentary", null));
+        verifyNoMoreInteractions(eventPublisher);
+    }
+
+    @Test
+    void 삭제_중_등록된_새_현재_멘트를_유지한다() {
+        var detail = createMatchDetailDocument();
+        Long matchId = detail.getId();
+        given(matchRepository.existsById(matchId)).willReturn(true);
+        matchCommentaryService.saveCommentary(matchId, "이전 멘트", false, true, null);
+        String oldId = detail.getCurrentCommentaryId();
+        var detailStore = spy(matchDetailRepository);
+        doAnswer(invocation -> {
+            matchCommentaryService.saveCommentary(matchId, "새 멘트", true, true, null);
+            clearInvocations(eventPublisher);
+            return invocation.callRealMethod();
+        }).when(detailStore).clearCurrentCommentaryIfMatches(matchId, oldId);
+        var service = new MatchCommentaryService(
+                matchCommentaryRepository, detailStore, matchRepository, fileStorage, eventPublisher);
+
+        service.deleteCommentary(matchId, oldId);
+
+        assertThat(detail.getCurrentCommentary()).isEqualTo("새 멘트");
+        assertThat(detail.isCurrentCommentaryHighlighted()).isTrue();
+        assertThat(service.getCommentariesByMatchId(matchId))
+                .extracting(AdminMatchCommentaryResponse::getContent).containsExactly("새 멘트");
+        verifyNoInteractions(eventPublisher);
     }
 
     private MatchDetailDocument createMatchDetailDocument() {

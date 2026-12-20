@@ -1,65 +1,176 @@
 package com.scorenow.scorenow_api.domain.match.service;
 
+import com.querydsl.jpa.impl.JPAQueryFactory;
+import com.scorenow.scorenow_api.domain.common.enums.DataOrigin;
+import com.scorenow.scorenow_api.domain.match.controller.MatchRealtimeController;
 import com.scorenow.scorenow_api.domain.match.dto.MatchCandidate;
+import com.scorenow.scorenow_api.domain.match.dto.sse.MatchRealtimeEvent;
+import com.scorenow.scorenow_api.domain.match.entity.Match;
+import com.scorenow.scorenow_api.domain.match.entity.MatchStatus;
+import com.scorenow.scorenow_api.domain.match.realtime.MatchRealtimeEventPublisher;
+import com.scorenow.scorenow_api.domain.match.realtime.MatchScreenChangePublisher;
+import com.scorenow.scorenow_api.domain.match.realtime.MatchSseEmitterRegistry;
+import com.scorenow.scorenow_api.domain.match.repository.MatchDetailRepository;
 import com.scorenow.scorenow_api.domain.match.repository.jpa.MatchRepository;
+import com.scorenow.scorenow_api.domain.match.service.displaytext.football.FootballClockDisplayTextResolver;
+import com.scorenow.scorenow_api.domain.match.service.sportdetail.result.MatchResultResolverRegistry;
+import com.scorenow.scorenow_api.domain.match.service.statusdisplay.InplayStatusDisplayResolverRegistry;
+import com.scorenow.scorenow_api.domain.match.service.statusdisplay.MatchStatusDisplayResolver;
+import com.scorenow.scorenow_api.domain.match.service.statusdisplay.baseball.BaseballInplayStatusDisplayResolver;
+import com.scorenow.scorenow_api.domain.sport.entity.Sport;
+import com.scorenow.scorenow_api.domain.sport.model.SportCode;
+import jakarta.persistence.EntityManager;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
-import org.mockito.Mock;
-import org.mockito.junit.jupiter.MockitoExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
+import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.context.annotation.Import;
+import org.springframework.data.mongodb.core.mapping.MongoMappingContext;
+import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.event.TransactionalEventListener;
+import org.springframework.transaction.support.TransactionTemplate;
 
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
-import java.util.Collections;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
-import static com.scorenow.scorenow_api.domain.match.entity.MatchStatus.IN_PLAY;
-import static com.scorenow.scorenow_api.domain.match.entity.MatchStatus.TO_BE_FIXED;
-import static com.scorenow.scorenow_api.domain.common.enums.DataOrigin.BETS;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.BDDMockito.then;
-import static org.mockito.Mockito.times;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
-@ExtendWith(MockitoExtension.class)
+@DataJpaTest(properties = "spring.datasource.url=jdbc:h2:mem:inplay-status;MODE=MySQL")
+@AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
+@Transactional(propagation = Propagation.NOT_SUPPORTED)
+@Import({
+        InplayCandidateStatusUpdateService.class, MatchSseEmitterRegistry.class,
+        MatchRealtimeEventPublisher.class, MatchScreenChangePublisher.class, MatchStatusDisplayResolver.class,
+        InplayStatusDisplayResolverRegistry.class, BaseballInplayStatusDisplayResolver.class,
+        MatchResultResolverRegistry.class, FootballClockDisplayTextResolver.class,
+        InplayCandidateStatusUpdateServiceTest.StatusEvents.class
+})
 class InplayCandidateStatusUpdateServiceTest {
-    @InjectMocks
-    private InplayCandidateStatusUpdateService service;
 
-    @Mock
-    private MatchRepository matchRepository;
+    @Autowired private InplayCandidateStatusUpdateService service;
+    @Autowired private MatchRepository matches;
+    @Autowired private MatchSseEmitterRegistry registry;
+    @Autowired private EntityManager entityManager;
+    @Autowired private PlatformTransactionManager transactionManager;
+    @Autowired private StatusEvents statusEvents;
 
-    @Test
-    void 진행_중인_경기와_유예기간_초과한_경기에_맞춰_일괄로_경기_상태_업데이트를_처리한다() {
-        MatchCandidate inplayCandidate1 = new MatchCandidate(1L, 1L, BETS, "100", "SOCCER", LocalDateTime.now());
-        MatchCandidate inplayCandidate2 = new MatchCandidate(2L, 1L, BETS, "101", "SOCCER", LocalDateTime.now());
-        MatchCandidate toBeFixedCandidate = new MatchCandidate(3L, 1L, BETS, "103", "SOCCER", LocalDateTime.now().minusMinutes(20));
+    @MockBean private MatchDetailRepository details;
+    @MockBean private JPAQueryFactory queryFactory;
+    @MockBean(name = "mongoMappingContext") private MongoMappingContext mongoMappingContext;
 
-        List<MatchCandidate> inplayCandidates = List.of(inplayCandidate1, inplayCandidate2);
-        List<MatchCandidate> toBeFixedCandidates = List.of(toBeFixedCandidate);
+    @BeforeEach
+    void clearEvents() {
+        statusEvents.received.clear();
+    }
 
-        service.updateInplayStatuses(inplayCandidates);
-        service.updateToBeFixedStatuses(toBeFixedCandidates);
+    @ParameterizedTest
+    @CsvSource({"FOOTBALL, IN_PLAY", "BASEBALL, IN_PLAY", "FOOTBALL, TO_BE_FIXED", "BASEBALL, TO_BE_FIXED"})
+    void 자동_상태_전환은_커밋_후_신규_점수판과_기존_이벤트를_전달한다(
+            SportCode sport, MatchStatus target) throws Exception {
+        var candidate = insertMatch(sport, MatchStatus.NOT_STARTED, false);
+        var legacy = subscribe("events", candidate);
+        var changes = subscribe("changes", candidate);
 
-        List<Long> inplayCandidateIds = inplayCandidates.stream().map(MatchCandidate::getMatchId).toList();
-        List<Long> toBeFixedCandidateIds = toBeFixedCandidates.stream().map(MatchCandidate::getMatchId).toList();
+        var transactions = new TransactionTemplate(transactionManager);
+        transactions.executeWithoutResult(transaction -> {
+            assertThat(transition(List.of(candidate), target)).isEqualTo(1);
+            assertThat(body(changes)).doesNotContain("event:MATCH_CHANGED");
+            assertThat(statusEvents.received).isEmpty();
+        });
 
-        // MatchRepository.updateStatusBulk(any(), IN_PLAY) 1회 호출 검증
-        then(matchRepository).should(times(1)).updateStatusBulk(eq(inplayCandidateIds), eq(IN_PLAY));
-        // MatchRepository.updateStatusBulk(any(), TO_BE_FIXED) 1회 호출 검증
-        then(matchRepository).should(times(1)).updateStatusBulk(eq(toBeFixedCandidateIds), eq(TO_BE_FIXED));
+        assertThat(body(legacy)).contains("event:MATCH_STATUS_CHANGED").doesNotContain("event:MATCH_CHANGED");
+        assertThat(body(changes)).contains("event:MATCH_CHANGED", "\"sportCode\":\"" + sport.name() + "\"",
+                "\"scoreboard\":", "\"statusCode\":\"" + target.name() + "\"",
+                "\"homeScore\":0", "\"awayScore\":0")
+                .doesNotContain("event:MATCH_STATUS_CHANGED", "\"clock\":", "\"playState\":", "\"inning\":");
+        assertThat(statusEvents.received).containsExactly("MATCH_STATUS_CHANGED");
+        assertThat(matches.findById(candidate.getMatchId()).orElseThrow().getStatusCode()).isEqualTo(target);
+
+        String previous = body(changes);
+        assertThat(transition(List.of(candidate), target)).isZero();
+        assertThat(body(changes)).isEqualTo(previous);
+        assertThat(statusEvents.received).containsExactly("MATCH_STATUS_CHANGED");
     }
 
     @Test
-    void 진행_중인_경기만_있고_유예기간_초과한_경기는_없는_경우_진행_중인_경기에_대해서만_상태_업데이트를_처리한다() {
-        MatchCandidate inplayCandidate = new MatchCandidate(1L, 1L, BETS, "100", "SOCCER", LocalDateTime.now());
-
-        service.updateInplayStatuses(List.of(inplayCandidate));
-        service.updateToBeFixedStatuses(Collections.emptyList());
-
-        // MatchRepository.updateStatusBulk(any(), IN_PLAY) 1회 호출 검증
-        then(matchRepository).should(times(1)).updateStatusBulk(any(), eq(IN_PLAY));
-        // MatchRepository.updateStatusBulk(any(), TO_BE_FIXED) 0회 호출 검증
-        then(matchRepository).should(times(0)).updateStatusBulk(any(), eq(TO_BE_FIXED));
+    void 자동_상태_전환이_롤백되면_신규_점수판을_전달하지_않는다() throws Exception {
+        var candidate = insertMatch(SportCode.FOOTBALL, MatchStatus.NOT_STARTED, false);
+        var changes = subscribe("changes", candidate);
+        new TransactionTemplate(transactionManager).executeWithoutResult(transaction -> {
+            assertThat(transition(List.of(candidate), MatchStatus.IN_PLAY)).isEqualTo(1);
+            transaction.setRollbackOnly();
+        });
+        assertThat(body(changes)).doesNotContain("event:MATCH_CHANGED");
+        assertThat(statusEvents.received).isEmpty();
+        assertThat(matches.findById(candidate.getMatchId()).orElseThrow().getStatusCode())
+                .isEqualTo(MatchStatus.NOT_STARTED);
     }
 
+    @Test
+    void 대기열에_남은_종료_경기와_수동_경기의_상태를_보호한다() throws Exception {
+        var ended = insertMatch(SportCode.FOOTBALL, MatchStatus.ENDED, false);
+        var manual = insertMatch(SportCode.FOOTBALL, MatchStatus.NOT_STARTED, true);
+        var changes = subscribe("changes", ended, manual);
+
+        assertThat(transition(List.of(ended, manual), MatchStatus.IN_PLAY)).isZero();
+
+        assertThat(body(changes)).doesNotContain("event:MATCH_CHANGED");
+        assertThat(statusEvents.received).isEmpty();
+        assertThat(matches.findById(ended.getMatchId()).orElseThrow().getStatusCode()).isEqualTo(MatchStatus.ENDED);
+        assertThat(matches.findById(manual.getMatchId()).orElseThrow().getStatusCode()).isEqualTo(MatchStatus.NOT_STARTED);
+    }
+
+    private int transition(List<MatchCandidate> candidates, MatchStatus status) {
+        return status == MatchStatus.IN_PLAY ? service.updateInplayStatuses(candidates)
+                : service.updateToBeFixedStatuses(candidates);
+    }
+
+    private MatchCandidate insertMatch(SportCode code, MatchStatus status, boolean manual) {
+        return new TransactionTemplate(transactionManager).execute(transaction -> {
+            var sport = entityManager.createQuery("select s from Sport s where s.sportCode = :code", Sport.class)
+                    .setParameter("code", code).getResultList().stream().findFirst()
+                    .orElseGet(() -> {
+                        var created = Sport.builder().sportCode(code).build();
+                        entityManager.persist(created);
+                        return created;
+                    });
+            var startAt = LocalDateTime.of(2026, 12, 20, 12, 30);
+            var match = matches.save(Match.builder().sportId(sport.getId()).statusCode(status)
+                    .startAt(startAt).dataOrigin(DataOrigin.BETS).homeScore(0).awayScore(0).isManual(manual).build());
+            return new MatchCandidate(match.getId(), sport.getId(), DataOrigin.BETS, "100", "1", startAt);
+        });
+    }
+
+    private MockHttpServletResponse subscribe(String path, MatchCandidate... candidates) throws Exception {
+        var mvc = MockMvcBuilders.standaloneSetup(new MatchRealtimeController(registry)).build();
+        var ids = Arrays.stream(candidates).map(c -> c.getMatchId().toString()).toArray(String[]::new);
+        return mvc.perform(get("/api/v1/app/matches/" + path).param("matchIds", ids)
+                        .accept(MediaType.TEXT_EVENT_STREAM)).andReturn().getResponse();
+    }
+
+    private String body(MockHttpServletResponse response) {
+        return new String(response.getContentAsByteArray(), StandardCharsets.UTF_8);
+    }
+
+    static class StatusEvents {
+        private final List<String> received = new ArrayList<>();
+
+        @TransactionalEventListener
+        void onMatchEvent(MatchRealtimeEvent<?> event) {
+            received.add(event.getType());
+        }
+    }
 }

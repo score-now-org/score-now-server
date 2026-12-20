@@ -186,8 +186,6 @@ public class FootballMatchFinalizer {
                 || phase == FootballPhase.EXTRA_TIME_ENDED
                 || (total != null && total.period() == FinishType.EXTRA_TIME);
         boolean regulationConfirmed = input.regulationEnded()
-                || (phase == FootballPhase.SECOND_HALF && clock.getPhaseElapsedSeconds() != null
-                        && clock.getPhaseElapsedSeconds() >= 45 * 60)
                 || (total != null && total.period() == FinishType.REGULATION);
 
         Total incoming = null;

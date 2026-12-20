@@ -62,20 +62,13 @@ public class MatchDetailService {
         Match inplayMatch = matchRepository.findByIdForUpdate(matchId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.MATCH_NOT_FOUND));
 
-        if (inplayMatch.isManual()) {
+        if (inplayMatch.isManual() || inplayMatch.getStatusCode() != MatchStatus.IN_PLAY) {
             return;
         }
-        MatchStatus currentStatus = inplayMatch.getStatusCode();
-        if (snapshot.footballFinish() != null
-                && (currentStatus == MatchStatus.IN_PLAY || currentStatus == MatchStatus.ENDED)) {
-            if (currentStatus == MatchStatus.IN_PLAY) {
-                updateStadium(inplayMatch, snapshot);
-            }
+        if (snapshot.footballFinish() != null) {
+            updateStadium(inplayMatch, snapshot);
             footballMatchFinalizer.finish(inplayMatch, snapshot.footballFinish(),
-                    currentStatus == MatchStatus.IN_PLAY ? resolveFootballDetail(snapshot.sportDetail()) : null);
-            return;
-        }
-        if (currentStatus != MatchStatus.IN_PLAY) {
+                    resolveFootballDetail(snapshot.sportDetail()));
             return;
         }
 

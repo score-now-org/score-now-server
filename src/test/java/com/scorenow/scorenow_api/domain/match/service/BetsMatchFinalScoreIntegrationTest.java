@@ -55,6 +55,7 @@ import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
@@ -256,6 +257,27 @@ class BetsMatchFinalScoreIntegrationTest {
     }
 
     @Test
+    void 추가시간에_흐르는_후반_시계는_정규시간_종료의_근거가_되지_않는다() {
+        Match match = insertMatch(MatchStatus.IN_PLAY);
+        var document = givenFootballDetail(match.getId(), null);
+        document.set(document.get().withSportDetail(FootballDetail.builder()
+                .clock(FootballClock.startPhase(FootballPhase.SECOND_HALF)
+                        .toBuilder().phaseElapsedSeconds(45 * 60 + 50).build())
+                .build()));
+        var input = endedEvent(match, "3-4");
+        input.setScores(null);
+
+        endedProcessor.process(leagueTarget(match), input);
+
+        var app = assertAppScore(match, 2, 1);
+        assertThat(app.finishType()).isNull();
+        assertThat(app.statusDisplay().getDisplayText()).isEqualTo("종료");
+        var result = (EndedStatusDisplayDetailResponse) app.statusDisplay().getDetail();
+        assertThat(result.getResult()).isEqualTo("UNKNOWN");
+        assertThat(result.getWinnerTeamId()).isNull();
+    }
+
+    @Test
     void 정규시간_근거가_있는_ss는_대체값이고_구조화_점수가_우선한다() throws Exception {
         Match match = insertMatch(MatchStatus.IN_PLAY);
         givenFootballDetail(match.getId(), null);
@@ -298,21 +320,44 @@ class BetsMatchFinalScoreIntegrationTest {
         assertThat(assertAppScore(match, 2, 1).shootOutScore()).isNull();
     }
 
-    @Test
-    void 종료_View의_누락_보완은_Ended_확정_총점을_덮지_않는다() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void 종료_저장_뒤_View는_건너뛰고_후속_Ended에서_보완한다(boolean viewFirst) throws Exception {
         Match match = insertMatch(MatchStatus.IN_PLAY);
         givenFootballDetail(match.getId(), null);
-        var ended = endedEvent(match, "1-1");
-        ended.setScores(Map.of("3", new PeriodScore("1", "1")));
-        endedProcessor.process(leagueTarget(match), ended);
+        var mapper = new ObjectMapper();
 
-        var view = new ObjectMapper().readValue("""
-                {"time_status":"3","ss":"2-1","scores":{"3":{"home":"2","away":"1"},"4":{"home":"3","away":"4"}}}
+        if (viewFirst) {
+            var first = mapper.readValue("""
+                    {"time_status":"3","scores":{"2":{"home":"1","away":"1"}}}
+                    """, BetsFootballViewResponse.ViewResult.class);
+            matchDetailService.updateInplayMatchDetail(BetsViewSnapshotMapper.football(
+                    match.getId(), SportCode.FOOTBALL, first, null, FootballDetail.empty()));
+        } else {
+            endedProcessor.process(leagueTarget(match), endedEvent(match, "1-1"));
+        }
+        var connection = subscribeToChanges(connectScreens(), match.getId());
+        clearInvocations(eventPublisher);
+
+        var late = mapper.readValue("""
+                {"time_status":"3","ss":"3-4","scores":{"3":{"home":"2","away":"2"},"4":{"home":"3","away":"4"}}}
                 """, BetsFootballViewResponse.ViewResult.class);
         matchDetailService.updateInplayMatchDetail(BetsViewSnapshotMapper.football(
-                match.getId(), SportCode.FOOTBALL, view, null, FootballDetail.empty()));
+                match.getId(), SportCode.FOOTBALL, late, null, FootballDetail.empty()));
+        matchDetailService.updateInplayMatchDetail(new MatchDetailSyncSnapshot(
+                DataOrigin.BETS, SportCode.FOOTBALL, match.getId(), "1", null, null,
+                3, 0, MatchStatus.IN_PLAY, null, FootballDetail.empty()));
 
-        assertThat(assertAppScore(match, 1, 1).shootOutScore()).isEqualTo(new Score(3, 4));
+        assertThat(assertAppScore(match, 1, 1).shootOutScore()).isNull();
+        verifyNoInteractions(eventPublisher);
+        assertThat(stream(connection)).doesNotContain("event:MATCH_CHANGED");
+
+        var ended = endedEvent(match, "3-4");
+        ended.setScores(Map.of("3", new PeriodScore("2", "2"), "4", new PeriodScore("3", "4")));
+        assertThat(endedProcessor.process(leagueTarget(match), ended)).isTrue();
+        var corrected = assertAppScore(match, 2, 2);
+        assertThat(corrected.shootOutScore()).isEqualTo(new Score(3, 4));
+        assertScoreboardMatchesRest(readScoreboard(stream(connection)).get("scoreboard"), corrected);
     }
 
     @Test
