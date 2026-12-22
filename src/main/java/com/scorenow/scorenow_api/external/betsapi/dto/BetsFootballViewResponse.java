@@ -1,6 +1,7 @@
 package com.scorenow.scorenow_api.external.betsapi.dto;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -38,6 +39,7 @@ public class BetsFootballViewResponse {
         private BetsFootballViewResponse.Team awayTeam;
 
         private String ss;      // 현재 스코어 정보 home:away
+        private Map<String, Score> scores;
         private Stats stats;
         private Timer timer;
         private Extra extra;
@@ -86,6 +88,7 @@ public class BetsFootballViewResponse {
             }
 
             return events.stream()
+                    .filter(Objects::nonNull)
                     .map(EventText::getText)
                     .filter(Objects::nonNull)
                     .toList();
@@ -107,6 +110,8 @@ public class BetsFootballViewResponse {
             return team.getName().trim();
         }
     }
+
+    public record Score(String home, String away) {}
 
     @Data
     public static class Stats {

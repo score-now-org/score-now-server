@@ -60,12 +60,19 @@ public class UpcomingMatchSyncProcessor {
 
         DataOrigin dataOrigin = leagueTarget.dataOrigin();
         Long internalSportId = leagueTarget.internalSportId();
+        MatchStatus status = MatchStatus.findByCode(event.getTimeStatus());
+        Optional<Match> existingMatch = matchRepository.findForUpdateByDataOriginAndApiMatchId(dataOrigin, event.getId());
+        if (existingMatch.filter(match -> match.isManual() || match.getStatusCode() == MatchStatus.IN_PLAY
+                || match.getStatusCode() == MatchStatus.ENDED).isPresent() || status == null || status == MatchStatus.ENDED) {
+            // 종료 상태는 경기별 View 조회에서 확인한다.
+            return;
+        }
         League league = leagueService.getLeague(leagueTarget.internalLeagueId());
 
         Team homeTeam = saveTeam(dataOrigin, event.getHome(), internalSportId);
         Team awayTeam = saveTeam(dataOrigin, event.getAway(), internalSportId);
 
-        saveMatch(event, leagueTarget, league, homeTeam, awayTeam);
+        saveMatch(event, leagueTarget, league, homeTeam, awayTeam, existingMatch, status);
     }
 
     private Team saveTeam(DataOrigin dataOrigin, BetsEventResponse.Team betsTeam, Long internalSportId) {
@@ -83,7 +90,9 @@ public class UpcomingMatchSyncProcessor {
             MatchSyncLeagueTarget leagueTarget,
             League league,
             Team homeTeam,
-            Team awayTeam) {
+            Team awayTeam,
+            Optional<Match> existingMatch,
+            MatchStatus status) {
 
         if (event.getLeague() == null || event.getHome() == null || event.getAway() == null) {
             log.warn("경기 저장 스킵 - 필수 정보 누락 (league/home/away) eventId: {}", event.getId());
@@ -93,7 +102,6 @@ public class UpcomingMatchSyncProcessor {
         DataOrigin dataOrigin = leagueTarget.dataOrigin();
         Long internalSportId = leagueTarget.internalSportId();
 
-        Optional<Match> existingMatch = matchRepository.findByExternalInfo(dataOrigin, event.getId());
         boolean isNewMatch = existingMatch.isEmpty();
 
         Match match = existingMatch.orElseGet(() -> Match.builder()
@@ -107,7 +115,7 @@ public class UpcomingMatchSyncProcessor {
         match.updateLeagueId(league.getId());
         match.updateHomeId(homeTeam.getId());
         match.updateAwayId(awayTeam.getId());
-        match.updateStatus(MatchStatus.fromCode(event.getTimeStatus()));
+        match.updateStatus(status);
 
         if (event.getTime() != null) {
             try {

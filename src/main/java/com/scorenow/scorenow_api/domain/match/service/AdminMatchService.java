@@ -144,7 +144,8 @@ public class AdminMatchService {
      */
     @Transactional
     public void updateMatch(Long matchId, MatchUpdateRequest request) {
-        Match match = findMatchById(matchId);
+        Match match = matchRepository.findByIdForUpdate(matchId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.MATCH_NOT_FOUND));
 
         applyUpdates(match, request);
 
@@ -185,11 +186,6 @@ public class AdminMatchService {
         return StringUtils.hasText(value) ? value.trim() : null;
     }
 
-    private Match findMatchById(Long matchId) {
-        return matchRepository.findById(matchId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.MATCH_NOT_FOUND));
-    }
-
     private void applyUpdates(Match match, MatchUpdateRequest request) {
         validateScheduledStartAtUpdate(match, request);
 
@@ -206,16 +202,16 @@ public class AdminMatchService {
             match.updateAwayScore(request.getAwayScore());
         }
 
-        if (request.getStatusCode() != null) {
-            updateMatchStatusAndPublishEvent(match, request.getStatusCode());
-        }
-
         if (request.getIsManual() != null) {
             // 수동 관리 경기의 경우에는 자동 관리 경기로 전환이 불가능하다.
             if (match.getDataOrigin() == DataOrigin.MANUAL && !request.getIsManual()) {
                 throw new BusinessException(ErrorCode.INVALID_PARAMETER, "수동 등록 경기는 자동 관리 경기로 전환할 수 없습니다.");
             }
             match.updateIsManual(request.getIsManual());
+        }
+
+        if (request.getStatusCode() != null) {
+            updateMatchStatusAndPublishEvent(match, request.getStatusCode());
         }
 
         if (request.getIsActive() != null) {

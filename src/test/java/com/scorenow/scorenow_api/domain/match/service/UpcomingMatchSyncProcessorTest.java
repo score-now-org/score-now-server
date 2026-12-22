@@ -77,7 +77,7 @@ class UpcomingMatchSyncProcessorTest {
         given(teamService.getOrCreateTeam(DataOrigin.BETS, 1L, "20", "Away", "JP", "away-image-url"))
                 .willReturn(awayTeam);
         given(matchTeamDisplayOrderPolicy.decide(league)).willReturn(TeamDisplayOrder.HOME_AWAY);
-        given(matchRepository.findByExternalInfo(DataOrigin.BETS, event.getId())).willReturn(Optional.empty());
+        given(matchRepository.findForUpdateByDataOriginAndApiMatchId(DataOrigin.BETS, event.getId())).willReturn(Optional.empty());
         given(matchRepository.save(any(Match.class))).willAnswer(invocation -> {
             Match match = invocation.getArgument(0);
             ReflectionTestUtils.setField(match, "id", 30L);
@@ -123,7 +123,7 @@ class UpcomingMatchSyncProcessorTest {
                 .willReturn(homeTeam);
         given(teamService.getOrCreateTeam(DataOrigin.BETS, 1L, "20", "Away", "JP", "away-image-url"))
                 .willReturn(awayTeam);
-        given(matchRepository.findByExternalInfo(DataOrigin.BETS, event.getId()))
+        given(matchRepository.findForUpdateByDataOriginAndApiMatchId(DataOrigin.BETS, event.getId()))
                 .willReturn(Optional.of(existingMatch));
         given(matchRepository.save(existingMatch)).willReturn(existingMatch);
 
@@ -162,7 +162,7 @@ class UpcomingMatchSyncProcessorTest {
         given(teamService.getOrCreateTeam(DataOrigin.BETS, 1L, "20", "Away", "JP", "away-image-url"))
                 .willReturn(awayTeam);
         given(matchTeamDisplayOrderPolicy.decide(league)).willReturn(TeamDisplayOrder.HOME_AWAY);
-        given(matchRepository.findByExternalInfo(DataOrigin.BETS, event.getId())).willReturn(Optional.empty());
+        given(matchRepository.findForUpdateByDataOriginAndApiMatchId(DataOrigin.BETS, event.getId())).willReturn(Optional.empty());
         given(matchRepository.save(any(Match.class))).willAnswer(invocation -> {
             Match match = invocation.getArgument(0);
             ReflectionTestUtils.setField(match, "id", 30L);
@@ -179,6 +179,23 @@ class UpcomingMatchSyncProcessorTest {
         assertThat(savedMatch.getAwayId()).isEqualTo(20L);
         assertThat(savedMatch.getHomeScore()).isNull();
         assertThat(savedMatch.getAwayScore()).isNull();
+    }
+
+    @Test
+    void 잠금_시점에_종료된_경기는_예정_상태로_되돌리지_않는다() {
+        var event = createEvent();
+        var target = new MatchSyncLeagueTarget(DataOrigin.BETS, "1", "100", 1L, SportCode.FOOTBALL, 2L, "테스트");
+        var match = Match.builder().statusCode(com.scorenow.scorenow_api.domain.match.entity.MatchStatus.ENDED)
+                .homeScore(2).awayScore(1).build();
+        given(matchRepository.findForUpdateByDataOriginAndApiMatchId(DataOrigin.BETS, event.getId()))
+                .willReturn(Optional.of(match));
+
+        processor.process(target, event);
+
+        assertThat(match.getStatusCode()).isEqualTo(com.scorenow.scorenow_api.domain.match.entity.MatchStatus.ENDED);
+        assertThat(match.getHomeScore()).isEqualTo(2);
+        then(matchRepository).should(never()).save(any());
+        then(teamService).shouldHaveNoInteractions();
     }
 
     private BetsEventResponse.Event createEvent() {

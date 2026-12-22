@@ -1,6 +1,8 @@
 package com.scorenow.scorenow_api.domain.match.service;
 
 import com.scorenow.scorenow_api.domain.match.dto.MatchCandidate;
+import com.scorenow.scorenow_api.domain.match.entity.Match;
+import com.scorenow.scorenow_api.domain.match.realtime.MatchRealtimeEventPublisher;
 import com.scorenow.scorenow_api.domain.match.repository.jpa.MatchRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -9,57 +11,47 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.LocalDateTime;
-import java.util.Collections;
 import java.util.List;
+import java.util.Optional;
 
-import static com.scorenow.scorenow_api.domain.match.entity.MatchStatus.IN_PLAY;
-import static com.scorenow.scorenow_api.domain.match.entity.MatchStatus.TO_BE_FIXED;
 import static com.scorenow.scorenow_api.domain.common.enums.DataOrigin.BETS;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.BDDMockito.then;
-import static org.mockito.Mockito.times;
+import static com.scorenow.scorenow_api.domain.match.entity.MatchStatus.*;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 @ExtendWith(MockitoExtension.class)
 class InplayCandidateStatusUpdateServiceTest {
-    @InjectMocks
-    private InplayCandidateStatusUpdateService service;
-
-    @Mock
-    private MatchRepository matchRepository;
+    @InjectMocks private InplayCandidateStatusUpdateService service;
+    @Mock private MatchRepository matches;
+    @Mock private MatchRealtimeEventPublisher events;
 
     @Test
-    void 진행_중인_경기와_유예기간_초과한_경기에_맞춰_일괄로_경기_상태_업데이트를_처리한다() {
-        MatchCandidate inplayCandidate1 = new MatchCandidate(1L, 1L, BETS, "100", "SOCCER", LocalDateTime.now());
-        MatchCandidate inplayCandidate2 = new MatchCandidate(2L, 1L, BETS, "101", "SOCCER", LocalDateTime.now());
-        MatchCandidate toBeFixedCandidate = new MatchCandidate(3L, 1L, BETS, "103", "SOCCER", LocalDateTime.now().minusMinutes(20));
+    void 시작_감지는_종료_경기와_수동_경기를_건너뛰고_실제_변경만_알린다() {
+        Match starting = candidateMatch(1L);
+        Match ended = candidateMatch(2L);
+        ended.updateStatus(ENDED);
+        Match manual = candidateMatch(3L);
+        manual.updateIsManual(true);
+        given(matches.findByIdForUpdate(1L)).willReturn(Optional.of(starting));
+        given(matches.findByIdForUpdate(2L)).willReturn(Optional.of(ended));
+        given(matches.findByIdForUpdate(3L)).willReturn(Optional.of(manual));
 
-        List<MatchCandidate> inplayCandidates = List.of(inplayCandidate1, inplayCandidate2);
-        List<MatchCandidate> toBeFixedCandidates = List.of(toBeFixedCandidate);
-
-        service.updateInplayStatuses(inplayCandidates);
-        service.updateToBeFixedStatuses(toBeFixedCandidates);
-
-        List<Long> inplayCandidateIds = inplayCandidates.stream().map(MatchCandidate::getMatchId).toList();
-        List<Long> toBeFixedCandidateIds = toBeFixedCandidates.stream().map(MatchCandidate::getMatchId).toList();
-
-        // MatchRepository.updateStatusBulk(any(), IN_PLAY) 1회 호출 검증
-        then(matchRepository).should(times(1)).updateStatusBulk(eq(inplayCandidateIds), eq(IN_PLAY));
-        // MatchRepository.updateStatusBulk(any(), TO_BE_FIXED) 1회 호출 검증
-        then(matchRepository).should(times(1)).updateStatusBulk(eq(toBeFixedCandidateIds), eq(TO_BE_FIXED));
+        assertThat(service.updateInplayStatuses(List.of(candidate(1L), candidate(2L), candidate(3L)))).isOne();
+        assertThat(service.updateToBeFixedStatuses(List.of(candidate(1L), candidate(2L), candidate(3L)))).isZero();
+        assertThat(starting.getStatusCode()).isEqualTo(IN_PLAY);
+        assertThat(ended.getStatusCode()).isEqualTo(ENDED);
+        assertThat(manual.getStatusCode()).isEqualTo(NOT_STARTED);
+        verify(events).publishMatchStatusChanged(1L, IN_PLAY, IN_PLAY.getDescription());
+        verifyNoMoreInteractions(events);
     }
 
-    @Test
-    void 진행_중인_경기만_있고_유예기간_초과한_경기는_없는_경우_진행_중인_경기에_대해서만_상태_업데이트를_처리한다() {
-        MatchCandidate inplayCandidate = new MatchCandidate(1L, 1L, BETS, "100", "SOCCER", LocalDateTime.now());
-
-        service.updateInplayStatuses(List.of(inplayCandidate));
-        service.updateToBeFixedStatuses(Collections.emptyList());
-
-        // MatchRepository.updateStatusBulk(any(), IN_PLAY) 1회 호출 검증
-        then(matchRepository).should(times(1)).updateStatusBulk(any(), eq(IN_PLAY));
-        // MatchRepository.updateStatusBulk(any(), TO_BE_FIXED) 0회 호출 검증
-        then(matchRepository).should(times(0)).updateStatusBulk(any(), eq(TO_BE_FIXED));
+    private Match candidateMatch(long id) {
+        return Match.builder().id(id).statusCode(NOT_STARTED).dataOrigin(BETS).apiMatchId("api-" + id).build();
     }
 
+    private MatchCandidate candidate(long id) {
+        return new MatchCandidate(id, 1L, BETS, "api-" + id, "1", LocalDateTime.of(2026, 12, 22, 12, 0));
+    }
 }

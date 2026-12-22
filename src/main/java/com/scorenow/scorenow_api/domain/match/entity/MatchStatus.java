@@ -21,14 +21,17 @@ public enum MatchStatus {
 	private final String code;
 	private final String description;
 
-	public static MatchStatus fromCode(String code) {
-		if (code == null)
-			return NOT_STARTED;
-		for (MatchStatus status : values()) {
-			if (status.code.equals(code)) {
-				return status;
-			}
-		}
-		return NOT_STARTED;
-	}
+    public static MatchStatus fromCode(String code) {
+        MatchStatus status = findByCode(code);
+        return status == null ? NOT_STARTED : status;
+    }
+
+    public static MatchStatus findByCode(String code) {
+        for (MatchStatus status : values()) {
+            if (status.code.equals(code)) {
+                return status;
+            }
+        }
+        return null;
+    }
 }

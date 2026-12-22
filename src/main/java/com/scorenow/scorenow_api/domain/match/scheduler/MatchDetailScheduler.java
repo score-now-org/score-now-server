@@ -31,4 +31,9 @@ public class MatchDetailScheduler {
             log.error("INPLAY 경기 세부 정보 동기화 작업 중 예외 발생 ❌", e);
         }
     }
+
+    @Scheduled(fixedDelay = 1_800_000)
+    public void syncRecentMatchResults() {
+        matchDetailSyncService.syncRecentMatchResults();
+    }
 }

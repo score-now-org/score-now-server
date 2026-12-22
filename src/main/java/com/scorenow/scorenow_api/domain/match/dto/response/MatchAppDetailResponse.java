@@ -4,6 +4,9 @@ import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.scorenow.scorenow_api.domain.league.service.standings.model.TeamStandingSummary;
 import com.scorenow.scorenow_api.domain.match.document.MatchDetailDocument;
+import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballFinishType;
+import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballShootOutScore;
+import com.scorenow.scorenow_api.domain.match.service.sportdetail.result.FootballMatchResultResolver;
 import com.scorenow.scorenow_api.domain.match.dto.response.statusdisplay.MatchStatusDisplayResponse;
 import com.scorenow.scorenow_api.domain.match.entity.Match;
 import com.scorenow.scorenow_api.domain.match.model.MatchAppScorePolicy;
@@ -29,6 +32,8 @@ public record MatchAppDetailResponse(
         TeamResponse awayTeam,
         @JsonInclude(JsonInclude.Include.ALWAYS) Integer homeScore,
         @JsonInclude(JsonInclude.Include.ALWAYS) Integer awayScore,
+        @JsonInclude(JsonInclude.Include.ALWAYS) FootballFinishType finishType,
+        @JsonInclude(JsonInclude.Include.ALWAYS) FootballShootOutScore shootOutScore,
         String statusCode,
         String statusName,
         String currentCommentary,
@@ -65,6 +70,8 @@ public record MatchAppDetailResponse(
                 TeamResponse.from(match.getAwayId(), match.getAwayTeam(), awayTeamStandings),
                 MatchAppScorePolicy.resolveScore(match.getStatusCode(), match.getHomeScore()),
                 MatchAppScorePolicy.resolveScore(match.getStatusCode(), match.getAwayScore()),
+                FootballMatchResultResolver.resolveFinishType(match, matchDetail),
+                FootballMatchResultResolver.resolveShootOutScore(match, matchDetail),
                 match.getStatusCode().name(),
                 match.getStatusCode().getDescription(),
                 resolveCurrentCommentary(matchDetail),
