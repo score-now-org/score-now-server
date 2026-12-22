@@ -11,6 +11,7 @@ import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.Foot
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.baseball.BaseballDetail;
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.baseball.BaseballHalfInning;
+import com.scorenow.scorenow_api.domain.match.document.sportdetail.baseball.BaseballInningScores;
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.baseball.BaseballStats;
 import com.scorenow.scorenow_api.domain.match.dto.response.BaseballAppMatchDetailResponse;
 import com.scorenow.scorenow_api.domain.match.service.sportdetail.normalizer.BaseballDetailNormalizer;
@@ -38,6 +39,8 @@ import com.scorenow.scorenow_api.domain.match.realtime.MatchRealtimeEventPublish
 import com.scorenow.scorenow_api.domain.match.repository.MatchCommentaryRepository;
 import com.scorenow.scorenow_api.domain.match.repository.MatchDetailRepository;
 import com.scorenow.scorenow_api.domain.match.service.appresponse.MatchAppSportResponseMapperRegistry;
+import com.scorenow.scorenow_api.domain.match.service.sportdetail.processor.BaseballDetailEventProcessor;
+import com.scorenow.scorenow_api.domain.match.service.sportdetail.processor.FootballDetailEventProcessor;
 import com.scorenow.scorenow_api.domain.match.service.sportdetail.processor.SportDetailEventProcessorRegistry;
 import com.scorenow.scorenow_api.domain.match.service.sportdetail.result.FootballMatchResultResolver;
 import com.scorenow.scorenow_api.domain.match.service.sportdetail.result.MatchResultResolverRegistry;
@@ -65,7 +68,9 @@ import org.springframework.data.mongodb.core.convert.MongoCustomConversions;
 import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.transaction.event.TransactionalEventListener;
 import com.scorenow.scorenow_api.domain.match.realtime.MatchSseEmitterRegistry;
+import com.scorenow.scorenow_api.domain.match.dto.sse.BaseballDetailChangedPayload;
 import com.scorenow.scorenow_api.domain.match.dto.sse.MatchRealtimeEvent;
+import org.mockito.ArgumentCaptor;
 import org.springframework.data.mongodb.core.convert.NoOpDbRefResolver;
 import org.bson.Document;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -100,6 +105,7 @@ import static org.mockito.Mockito.verifyNoMoreInteractions;
         InplayStatusDisplayResolverRegistry.class, MatchResultResolverRegistry.class, FootballMatchResultResolver.class,
         FootballInplayStatusDisplayResolver.class, FootballClockDisplayTextResolver.class,
         BaseballMatchResultResolver.class, BaseballMatchAppSportResponseMapper.class,
+        SportDetailEventProcessorRegistry.class, FootballDetailEventProcessor.class, BaseballDetailEventProcessor.class,
         MatchRealtimeEventPublisher.class, BetsMatchFinalScoreIntegrationTest.CommittedEvents.class
 })
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -118,7 +124,6 @@ class BetsMatchFinalScoreIntegrationTest {
     @SpyBean private MatchRealtimeEventPublisher eventPublisher;
     @MockBean private MatchSseEmitterRegistry sse;
     @Autowired private CommittedEvents committedEvents;
-    @MockBean private SportDetailEventProcessorRegistry sportEventProcessors;
     @MockBean private TeamExternalLookupService teamExternalLookupService;
     @MockBean private StadiumCacheService stadiumCacheService;
     @MockBean private StadiumRepository stadiumRepository;
@@ -253,6 +258,33 @@ class BetsMatchFinalScoreIntegrationTest {
         verifyNoMoreInteractions(eventPublisher);
     }
 
+    @ParameterizedTest
+    @CsvSource({"3, 1", "2, 2"})
+    void 종료_승부차기_점수가_진행중_점수와_다를_때만_다시_발행한다(int liveHome, int expectedCount) throws Exception {
+        Match match = insertMatch(MatchStatus.IN_PLAY);
+        givenFootballDetail(match.getId(), null);
+        apply(match, """
+                {"time_status":"1","ss":"1-1"}
+                """);
+        apply(match, """
+                {"time_status":"1","timer":{"md":4},"scores":{"4":{"home":"%d","away":"4"}}}
+                """.formatted(liveHome));
+        apply(match, """
+                {"time_status":"3","scores":{"2":{"home":"1","away":"1"},"4":{"home":"3","away":"4"}}}
+                """);
+
+        var sent = inOrder(sse);
+        sent.verify(sse, times(expectedCount)).sendToMatch(
+                org.mockito.ArgumentMatchers.eq(match.getId()),
+                org.mockito.ArgumentMatchers.eq("FOOTBALL_SHOOT_OUT_SCORE_CHANGED"), any());
+        sent.verify(sse).sendToMatch(org.mockito.ArgumentMatchers.eq(match.getId()),
+                org.mockito.ArgumentMatchers.eq("MATCH_STATUS_CHANGED"), any());
+        assertThat(committedEvents.events.stream().filter(event -> match.getId().equals(event.getMatchId()))
+                .filter(event -> "FOOTBALL_SHOOT_OUT_SCORE_CHANGED".equals(event.getType())).count())
+                .isEqualTo(expectedCount);
+        assertResult(match, 1, 1, FootballFinishType.PENALTY_SHOOTOUT, MatchResult.AWAY_WIN, "무승부", 3, 4);
+    }
+
     @Test
     void 진행중_승부차기_점수와_종료_미확정_및_모순된_점수를_구분한다() throws Exception {
         Match match = insertMatch(MatchStatus.IN_PLAY);
@@ -371,6 +403,39 @@ class BetsMatchFinalScoreIntegrationTest {
         assertResult(match, 2, 1, FootballFinishType.REGULATION, MatchResult.HOME_WIN, "홈승", null, null);
         assertThat(((FootballDetail) document.get().getSportDetail()).getResultRecord()).isNotNull();
         verifyNoInteractions(eventPublisher);
+    }
+
+    @Test
+    void 야구_끝내기_득점으로_바뀐_이닝을_종료_상태_전에_한번_전달한다() throws Exception {
+        Match match = insertMatch(MatchStatus.IN_PLAY, SportCode.BASEBALL);
+        given(teamExternalLookupService.findTeamsByExternalInfo(org.mockito.ArgumentMatchers.eq(DataOrigin.BETS), any()))
+                .willReturn(java.util.Map.of("home", Team.builder().id(match.getHomeId()).build(),
+                        "away", Team.builder().id(match.getAwayId()).build()));
+        givenBaseballDetail(match, BaseballDetail.builder()
+                .inningScores(BaseballInningScores.of(
+                        java.util.Map.of(BaseballHalfInning.getTopInning(9), 0, BaseballHalfInning.getBottomInning(9), 0)))
+                .build());
+        String closing = """
+                {"time_status":"3","home":{"id":"away"},"away":{"id":"home"},
+                 "scores":{"run":{"home":"2","away":"3"},"9":{"home":"0","away":"1"}}}
+                """;
+        applyBaseball(match, closing);
+        applyBaseball(match, closing);
+
+        var detailEvent = ArgumentCaptor.forClass(MatchRealtimeEvent.class);
+        var sent = inOrder(sse);
+        sent.verify(sse).sendToMatch(org.mockito.ArgumentMatchers.eq(match.getId()),
+                org.mockito.ArgumentMatchers.eq("SCORE_CHANGED"), any());
+        sent.verify(sse).sendToMatch(org.mockito.ArgumentMatchers.eq(match.getId()),
+                org.mockito.ArgumentMatchers.eq("BASEBALL_DETAIL_CHANGED"), detailEvent.capture());
+        sent.verify(sse).sendToMatch(org.mockito.ArgumentMatchers.eq(match.getId()),
+                org.mockito.ArgumentMatchers.eq("MATCH_STATUS_CHANGED"), any());
+        verifyNoMoreInteractions(sse);
+
+        var payload = (BaseballDetailChangedPayload) detailEvent.getValue().getData();
+        assertThat(payload.getInningScores().get(8).getHomeScore()).isEqualTo(1);
+        var detail = (BaseballAppMatchDetailResponse) appQueryService.getMatch(match.getId()).sportDetail();
+        assertThat(detail.inningScores().get(8).homeScore()).isEqualTo(1);
     }
 
     @ParameterizedTest

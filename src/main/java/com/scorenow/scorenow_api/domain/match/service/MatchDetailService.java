@@ -178,7 +178,7 @@ public class MatchDetailService {
                 ? mergeFootballDetail(current, incoming).withShootOutScore(null) : current;
         merged = merged.toBuilder().resultRecord(next).build();
         MatchDetailDocument document = detailDocument(match.getId(), SportCode.FOOTBALL, merged);
-        FootballShootOutScore priorShootOut = firstFinish ? null
+        FootballShootOutScore priorShootOut = firstFinish ? current.getShootOutScore()
                 : FootballMatchResultResolver.resolveShootOutScore(match, currentDocument);
 
         boolean recordChanged = !Objects.equals(next, current.getResultRecord());
@@ -258,7 +258,8 @@ public class MatchDetailService {
         boolean scoreChanged = sides != BaseballSides.UNKNOWN && official != null
                 && updateLiveScore(match, official.home(), official.away());
         match.updateStatus(MatchStatus.ENDED);
-        String statusText = firstFinish ? matchStatusDisplayResolver.resolve(match, detail).getDisplayText() : null;
+        MatchDetailDocument savedDetail = detail;
+        String statusText = firstFinish ? matchStatusDisplayResolver.resolve(match, savedDetail).getDisplayText() : null;
         Integer homeScore = match.getHomeScore();
         Integer awayScore = match.getAwayScore();
         afterCommit(() -> {
@@ -270,6 +271,9 @@ public class MatchDetailService {
                 eventPublisher.publishScoreChanged(match.getId(), homeScore, awayScore);
             }
             if (firstFinish) {
+                if (savedDetail != current) {
+                    eventProcessorRegistry.process(current, savedDetail);
+                }
                 eventPublisher.publishMatchStatusChanged(match.getId(), MatchStatus.ENDED, statusText);
             }
         });
