@@ -10,7 +10,6 @@ import com.scorenow.scorenow_api.domain.sport.model.SportCode;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
-import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -119,11 +118,23 @@ public interface MatchRepository extends JpaRepository<Match, Long>, MatchReposi
             """)
     List<MatchCandidate> findMatchesStartingWithin(MatchStatus matchStatus, LocalDateTime startAt, LocalDateTime targetTime);
 
-    @Modifying(clearAutomatically = true)
-    @Query("update Match m set m.statusCode = :status, m.updatedAt = CURRENT_TIMESTAMP where m.id IN :matchIds")
-    int updateStatusBulk(List<Long> matchIds, MatchStatus status);
-
     List<Match> findByStatusCodeAndIsManualFalse(MatchStatus matchStatus);
+
+    @Query("""
+            select m from Match m
+            where m.dataOrigin = :origin and m.isManual = false and m.isActive = true
+              and m.apiMatchId is not null and trim(m.apiMatchId) <> ''
+              and m.leagueId in :leagueIds and m.statusCode in :statuses
+              and m.startAt >= :from and m.startAt <= :through
+            order by m.startAt, m.id
+            """)
+    List<Match> findViewReviewTargets(
+            @Param("origin") DataOrigin origin,
+            @Param("leagueIds") Collection<Long> leagueIds,
+            @Param("statuses") Collection<MatchStatus> statuses,
+            @Param("from") LocalDateTime from,
+            @Param("through") LocalDateTime through
+    );
 
     @Query("""
             select distinct m

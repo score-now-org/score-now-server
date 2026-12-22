@@ -116,7 +116,7 @@ class AdminMatchServiceTest {
         MatchUpdateRequest request = new MatchUpdateRequest();
         request.setStartAt(LocalDateTime.of(2026, 7, 24, 19, 0));
 
-        given(matchRepository.findById(matchId)).willReturn(Optional.of(match));
+        given(matchRepository.findByIdForUpdate(matchId)).willReturn(Optional.of(match));
 
         adminMatchService.updateMatch(matchId, request);
 
@@ -137,7 +137,7 @@ class AdminMatchServiceTest {
         request.setStartAt(LocalDateTime.of(2026, 7, 24, 19, 0));
         request.setIsManual(true);
 
-        given(matchRepository.findById(matchId)).willReturn(Optional.of(match));
+        given(matchRepository.findByIdForUpdate(matchId)).willReturn(Optional.of(match));
 
         assertThatThrownBy(() -> adminMatchService.updateMatch(matchId, request))
                 .isInstanceOf(BusinessException.class)
@@ -156,7 +156,7 @@ class AdminMatchServiceTest {
                 .build();
 
         MatchUpdateRequest request = new MatchUpdateRequest();
-        given(matchRepository.findById(matchId)).willReturn(Optional.of(match));
+        given(matchRepository.findByIdForUpdate(matchId)).willReturn(Optional.of(match));
 
         adminMatchService.updateMatch(matchId, request);
 

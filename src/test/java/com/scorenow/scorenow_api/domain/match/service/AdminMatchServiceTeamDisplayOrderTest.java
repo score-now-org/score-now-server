@@ -123,7 +123,7 @@ class AdminMatchServiceTeamDisplayOrderTest {
         MatchUpdateRequest request = new MatchUpdateRequest();
         request.setTeamDisplayOrder(AWAY_HOME);
 
-        given(matchRepository.findById(matchId)).willReturn(Optional.of(match));
+        given(matchRepository.findByIdForUpdate(matchId)).willReturn(Optional.of(match));
 
         adminMatchService.updateMatch(matchId, request);
 

@@ -5,6 +5,8 @@ import com.scorenow.scorenow_api.domain.match.document.MatchDetailDocument;
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.SportDetail;
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.baseball.BaseballDetail;
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballDetail;
+import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballResultRecord;
+import com.scorenow.scorenow_api.domain.sport.model.SportCode;
 import com.scorenow.scorenow_api.domain.match.repository.MatchDetailRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -77,6 +79,18 @@ public class MatchDetailRepositoryImpl implements MatchDetailRepository {
                 .set("updated_at", now);
 
         mongoTemplate.upsert(query, update, MatchDetailDocument.class);
+    }
+
+    @Override
+    public void updateFootballResultRecord(Long matchId, FootballResultRecord record) {
+        Query query = Query.query(Criteria.where("_id").is(matchId).and("type").is(SportCode.FOOTBALL)
+                .and("sportDetail").ne(null));
+        UpdateResult result = mongoTemplate.updateFirst(query,
+                new Update().set("sportDetail.resultRecord", record).set("updated_at", LocalDateTime.now()),
+                MatchDetailDocument.class);
+        if (!result.wasAcknowledged() || result.getMatchedCount() != 1) {
+            throw new IllegalStateException("축구 종료 결과 저장을 확인할 수 없습니다.");
+        }
     }
 
     @Override

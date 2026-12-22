@@ -13,7 +13,9 @@ public class FootballDetail implements SportDetail {
 
     public static final String TYPE_ALIAS = "football-detail";
 
-    /* 승부차기 */
+    private FootballResultRecord resultRecord;
+
+    /* 진행 중 승부차기 */
     private FootballShootOutScore shootOutScore;
 
     /* 경기 시간 관련 */

@@ -7,6 +7,7 @@ import com.scorenow.scorenow_api.domain.match.entity.Match;
 import com.scorenow.scorenow_api.domain.match.entity.MatchResult;
 import com.scorenow.scorenow_api.domain.match.entity.MatchStatus;
 import com.scorenow.scorenow_api.domain.match.service.sportdetail.result.MatchResultResolverRegistry;
+import com.scorenow.scorenow_api.domain.match.service.sportdetail.result.FootballMatchResultResolver;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -57,9 +58,23 @@ public class MatchStatusDisplayResolver {
                 .build();
 
         return MatchStatusDisplayResponse.builder()
-                .displayText(matchResult.getDescription())
+                .displayText(resolveEndedText(match, matchDetailDocument, matchResult))
                 .detail(endedStatusDisplayDetailResponse)
                 .build();
+    }
+
+    private String resolveEndedText(Match match, MatchDetailDocument document, MatchResult result) {
+        var finishType = FootballMatchResultResolver.resolveFinishType(match, document);
+        if (finishType == null) {
+            return result == MatchResult.UNKNOWN && FootballMatchResultResolver.hasFinalRecord(match, document)
+                    ? MatchStatus.ENDED.getDescription() : result.getDescription();
+        }
+        return switch (finishType) {
+            case PENALTY_SHOOTOUT -> MatchResult.DRAW.getDescription();
+            case EXTRA_TIME -> result == MatchResult.DRAW
+                    ? result.getDescription() : "연장 " + result.getDescription();
+            case REGULATION -> result.getDescription();
+        };
     }
 
     private MatchStatusDisplayResponse toStatusDisplayResponse(MatchStatus status) {
