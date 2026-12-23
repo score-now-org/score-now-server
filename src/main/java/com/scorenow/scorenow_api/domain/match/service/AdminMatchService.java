@@ -7,6 +7,10 @@ import com.scorenow.scorenow_api.domain.common.enums.DataOrigin;
 import com.scorenow.scorenow_api.domain.common.enums.TeamDisplayOrder;
 import com.scorenow.scorenow_api.domain.league.entity.League;
 import com.scorenow.scorenow_api.domain.match.document.MatchDetailDocument;
+import com.scorenow.scorenow_api.domain.match.document.sportdetail.baseball.BaseballDetail;
+import com.scorenow.scorenow_api.domain.match.document.sportdetail.baseball.BaseballMatchState;
+import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballDetail;
+import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballMatchState;
 import com.scorenow.scorenow_api.domain.match.dto.response.statusdisplay.MatchStatusDisplayResponse;
 import com.scorenow.scorenow_api.domain.match.realtime.MatchRealtimeEventPublisher;
 import com.scorenow.scorenow_api.domain.match.repository.MatchDetailRepository;
@@ -193,15 +197,6 @@ public class AdminMatchService {
             matchScheduledStartAtUpdater.update(match, request.getStartAt());
         }
 
-        /* TODO: 점수 수정 없어질 수 있음. 참고*/
-        if (request.getHomeScore() != null) {
-            match.updateHomeScore(request.getHomeScore());
-        }
-
-        if (request.getAwayScore() != null) {
-            match.updateAwayScore(request.getAwayScore());
-        }
-
         if (request.getIsManual() != null) {
             // 수동 관리 경기의 경우에는 자동 관리 경기로 전환이 불가능하다.
             if (match.getDataOrigin() == DataOrigin.MANUAL && !request.getIsManual()) {
@@ -210,9 +205,7 @@ public class AdminMatchService {
             match.updateIsManual(request.getIsManual());
         }
 
-        if (request.getStatusCode() != null) {
-            updateMatchStatusAndPublishEvent(match, request.getStatusCode());
-        }
+        applyScoreAndStatus(match, request);
 
         if (request.getIsActive() != null) {
             match.updateIsActive(request.getIsActive());
@@ -236,20 +229,64 @@ public class AdminMatchService {
         }
     }
 
-    private void updateMatchStatusAndPublishEvent(Match match, MatchStatus newStatus) {
-
-        if (Objects.equals(match.getStatusCode(), newStatus)) {
+    private void applyScoreAndStatus(Match match, MatchUpdateRequest request) {
+        MatchStatus previous = match.getStatusCode();
+        MatchStatus next = request.getStatusCode() == null ? previous : request.getStatusCode();
+        Integer oldHome = match.getHomeScore();
+        Integer oldAway = match.getAwayScore();
+        Integer home = request.getHomeScore() == null ? oldHome : request.getHomeScore();
+        Integer away = request.getAwayScore() == null ? oldAway : request.getAwayScore();
+        boolean scoreChanged = !Objects.equals(oldHome, home) || !Objects.equals(oldAway, away);
+        boolean statusChanged = previous != next;
+        if (!statusChanged && !scoreChanged) {
             return;
         }
 
-        match.updateStatus(newStatus);
+        SportCode sport = sportCodeResolver.resolveByInternalSportId(match.getSportId());
+        if (sport == SportCode.BASEBALL && !statusChanged) {
+            return;
+        }
+        if (sport != SportCode.BASEBALL) {
+            match.updateHomeScore(home);
+            match.updateAwayScore(away);
+        }
+        match.updateStatus(next);
+        if (!statusChanged && previous != MatchStatus.ENDED) {
+            return;
+        }
 
-        MatchDetailDocument matchDetailDocument = matchDetailRepository.findById(match.getId())
-                .orElse(null);
-
-        MatchStatusDisplayResponse matchStatusDisplayResponse = matchStatusDisplayResolver.resolve(match, matchDetailDocument);
-        eventPublisher.publishMatchStatusChanged(match.getId(), newStatus, matchStatusDisplayResponse.getDisplayText());
+        MatchDetailDocument current = matchDetailRepository.findById(match.getId()).orElseGet(() ->
+                MatchDetailDocument.builder().id(match.getId()).type(sport).build());
+        MatchDetailDocument updated = current;
+        if (sport == SportCode.FOOTBALL) {
+            FootballDetail detail = current.getSportDetail() instanceof FootballDetail football
+                    ? football : FootballDetail.empty();
+            FootballDetail state = scoreChanged && previous == MatchStatus.ENDED && next == MatchStatus.ENDED
+                    ? FootballMatchState.correctScore(detail, oldHome, oldAway, home, away)
+                    : FootballMatchState.updateStatus(detail, previous, next, home, away);
+            if (state != detail) {
+                updated = current.withSportDetail(state);
+                matchDetailRepository.upsertMatchDetail(updated);
+            }
+        } else if (sport == SportCode.BASEBALL && next == MatchStatus.ENDED) {
+            BaseballDetail detail = current.getSportDetail() instanceof BaseballDetail baseball
+                    ? baseball : BaseballDetail.empty();
+            BaseballDetail state = BaseballMatchState.applyInnings(detail, null, true, false);
+            if (state != detail) {
+                updated = current.withSportDetail(state);
+                matchDetailRepository.updateBaseballInningState(current, state);
+            }
+            if (BaseballMatchState.applyCalculatedScore(match, state)) {
+                Integer totalHome = match.getHomeScore();
+                Integer totalAway = match.getAwayScore();
+                MatchDetailService.afterCommit(() ->
+                        eventPublisher.publishScoreChanged(match.getId(), totalHome, totalAway));
+            }
+        }
+        if (statusChanged) {
+            MatchStatusDisplayResponse display = matchStatusDisplayResolver.resolve(match, updated);
+            MatchDetailService.afterCommit(() ->
+                    eventPublisher.publishMatchStatusChanged(match.getId(), next, display.getDisplayText()));
+        }
     }
-
-
 }

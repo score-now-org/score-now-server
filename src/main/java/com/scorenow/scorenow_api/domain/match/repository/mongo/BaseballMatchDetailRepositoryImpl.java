@@ -30,11 +30,6 @@ public class BaseballMatchDetailRepositoryImpl implements BaseballMatchDetailRep
     }
 
     @Override
-    public void updateInningScores(Long matchId, BaseballInningScores scores) {
-        updateBaseballDetail(matchId, new Update().set(SPORT_DETAIL_PATH + ".inningScores", scores));
-    }
-
-    @Override
     public void updateStats(Long matchId, BaseballStats homeStats, BaseballStats awayStats) {
         updateBaseballDetail(matchId, new Update()
                 .set(SPORT_DETAIL_PATH + ".homeStats", homeStats)

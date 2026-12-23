@@ -66,7 +66,7 @@ public class MatchStatusDisplayResolver {
     private String resolveEndedText(Match match, MatchDetailDocument document, MatchResult result) {
         var finishType = FootballMatchResultResolver.resolveFinishType(match, document);
         if (finishType == null) {
-            return result == MatchResult.UNKNOWN && FootballMatchResultResolver.hasFinalRecord(match, document)
+            return result == MatchResult.UNKNOWN
                     ? MatchStatus.ENDED.getDescription() : result.getDescription();
         }
         return switch (finishType) {

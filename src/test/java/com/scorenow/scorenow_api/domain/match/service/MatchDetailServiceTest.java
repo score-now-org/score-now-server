@@ -236,7 +236,7 @@ class MatchDetailServiceTest {
         assertThat(mergedDetail.getHomeStats()).isSameAs(currentHomeStats);
         assertThat(mergedDetail.getAwayStats()).isSameAs(currentAwayStats);
 
-        then(matchDetailRepository).should().upsertMatchDetail(newDocument);
+        then(matchDetailRepository).should().updateBaseballInningState(currentDocument, mergedDetail);
         then(eventPublisher).shouldHaveNoInteractions();
         then(stadiumCacheService).shouldHaveNoInteractions();
         then(matchStatusDisplayResolver).shouldHaveNoInteractions();
@@ -271,8 +271,10 @@ class MatchDetailServiceTest {
                 3,
                 MatchStatus.ENDED,
                 stadium,
-                BaseballDetail.empty(),
-                null, new BetsScorePair(2, 3));
+                BaseballDetail.builder().inningScores(inningScores(Map.of(
+                        BaseballHalfInning.FIRST_INNING_TOP, 3,
+                        BaseballHalfInning.FIRST_INNING_BOTTOM, 2))).build(),
+                null, new BetsScorePair(3, 4));
         MatchStatusDisplayResponse statusDisplay = MatchStatusDisplayResponse.builder()
                 .displayText("경기 종료")
                 .build();
@@ -299,11 +301,11 @@ class MatchDetailServiceTest {
         then(eventPublisher).should().publishScoreChanged(matchId, 2, 3);
         then(eventPublisher).should()
                 .publishMatchStatusChanged(matchId, MatchStatus.ENDED, "경기 종료");
-        then(eventProcessorRegistry).shouldHaveNoInteractions();
+        then(eventProcessorRegistry).should().process(eq(currentDocument), any());
     }
 
     @Test
-    void 야구_View의_팀이_정확히_반대이면_팀만_교정하고_실시간_이벤트는_발행하지_않는다() {
+    void 야구_View의_팀이_정확히_반대여도_저장된_팀을_바꾸지_않는다() {
         Long matchId = 10L;
         Match match = Match.builder().dataOrigin(DataOrigin.BETS)
                 .id(matchId)
@@ -335,8 +337,8 @@ class MatchDetailServiceTest {
 
         matchDetailService.updateViewMatchDetail(MatchViewRequest.from(match), snapshot);
 
-        assertThat(match.getHomeId()).isEqualTo(1L);
-        assertThat(match.getAwayId()).isEqualTo(2L);
+        assertThat(match.getHomeId()).isEqualTo(2L);
+        assertThat(match.getAwayId()).isEqualTo(1L);
         assertThat(match.getHomeScore()).isEqualTo(3);
         assertThat(match.getAwayScore()).isEqualTo(2);
         then(eventPublisher).shouldHaveNoInteractions();
@@ -438,7 +440,8 @@ class MatchDetailServiceTest {
 
         ArgumentCaptor<MatchDetailDocument> documentCaptor =
                 ArgumentCaptor.forClass(MatchDetailDocument.class);
-        then(matchDetailRepository).should().upsertMatchDetail(documentCaptor.capture());
+        then(eventProcessorRegistry).should().process(eq(currentDocument), documentCaptor.capture());
+        then(matchDetailRepository).should(org.mockito.Mockito.never()).updateBaseballInningState(any(), any());
         BaseballDetail mergedDetail = (BaseballDetail) documentCaptor.getValue().getSportDetail();
 
         assertThat(mergedDetail.getInningScores()

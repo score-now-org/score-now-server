@@ -3,11 +3,13 @@ package com.scorenow.scorenow_api.domain.match.service;
 import com.scorenow.scorenow_api.domain.match.entity.Match;
 import com.scorenow.scorenow_api.domain.match.entity.MatchStatus;
 import com.scorenow.scorenow_api.domain.match.document.MatchDetailDocument;
+import com.scorenow.scorenow_api.domain.match.document.sportdetail.baseball.BaseballDetail;
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballDetail;
 import com.scorenow.scorenow_api.domain.match.dto.MatchSyncLeagueTarget;
 import com.scorenow.scorenow_api.domain.match.dto.sync.MatchViewRequest;
 import com.scorenow.scorenow_api.domain.match.repository.MatchDetailRepository;
 import com.scorenow.scorenow_api.domain.match.service.sportdetail.result.FootballMatchResultResolver;
+import com.scorenow.scorenow_api.domain.match.service.sportdetail.result.BaseballMatchResultResolver;
 import com.scorenow.scorenow_api.domain.match.entity.MatchResult;
 import com.scorenow.scorenow_api.domain.match.repository.jpa.MatchRepository;
 import com.scorenow.scorenow_api.domain.match.service.sportdetail.synchronizer.InplayMatchDetailSynchronizerRegistry;
@@ -81,7 +83,6 @@ public class MatchDetailSyncService {
         var endedIds = expired.stream().filter(match -> match.getStatusCode() == ENDED).map(Match::getId).toList();
         Map<Long, MatchDetailDocument> details = endedIds.isEmpty() ? Map.of() : detailRepository.findAllById(endedIds)
                 .stream().collect(Collectors.toMap(MatchDetailDocument::getId, document -> document));
-        FootballMatchResultResolver resolver = new FootballMatchResultResolver();
         for (Match match : expired) {
             MatchDetailDocument document = details.get(match.getId());
             String reason = null;
@@ -92,8 +93,11 @@ public class MatchDetailSyncService {
                 reason = "종료 총점 또는 상세 누락";
             } else if (document.getSportDetail() instanceof FootballDetail
                     && (!FootballMatchResultResolver.hasFinalRecord(match, document)
-                    || resolver.resolveResult(match, document) == MatchResult.UNKNOWN)) {
+                    || FootballMatchResultResolver.resolve(match, document) == MatchResult.UNKNOWN)) {
                 reason = "축구 종료 결과 미확정";
+            } else if (document.getSportDetail() instanceof BaseballDetail
+                    && BaseballMatchResultResolver.resolve(match, document) == MatchResult.UNKNOWN) {
+                reason = "야구 종료 결과 미확정";
             }
             if (reason != null) {
                 log.warn("View 재조회 기간 경과. matchId={}, status={}, reason={}", match.getId(), match.getStatusCode(), reason);

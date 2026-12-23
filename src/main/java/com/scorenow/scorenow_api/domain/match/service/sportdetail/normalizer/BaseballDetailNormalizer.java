@@ -62,7 +62,8 @@ public class BaseballDetailNormalizer {
         }
 
         try {
-            return Integer.parseInt(score.trim());
+            int parsed = Integer.parseInt(score.trim());
+            return parsed < 0 ? null : parsed;
         } catch (NumberFormatException e) {
             return null;
         }

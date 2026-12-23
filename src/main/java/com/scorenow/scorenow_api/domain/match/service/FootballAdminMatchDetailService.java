@@ -14,6 +14,7 @@ import com.scorenow.scorenow_api.domain.match.repository.MatchDetailRepository;
 import com.scorenow.scorenow_api.domain.match.repository.jpa.MatchRepository;
 import com.scorenow.scorenow_api.domain.match.service.displaytext.football.FootballClockDisplayTextResolver;
 import com.scorenow.scorenow_api.domain.match.service.sportdetail.processor.SportDetailEventProcessorRegistry;
+import com.scorenow.scorenow_api.domain.match.service.sportdetail.result.FootballMatchResultResolver;
 import com.scorenow.scorenow_api.domain.match.service.statusdisplay.MatchStatusDisplayResolver;
 import com.scorenow.scorenow_api.domain.sport.model.SportCode;
 import com.scorenow.scorenow_api.domain.sport.service.SportCodeResolver;
@@ -52,11 +53,17 @@ public class FootballAdminMatchDetailService {
         MatchDetailDocument matchDetailDocument = findMatchDetailDocumentByMatchId(matchId);
 
         FootballDetail footballDetail = resolveFootballDetail(matchDetailDocument.getSportDetail());
+        FootballResultRecord finalRecord = footballDetail.getResultRecord();
+        if (match.getStatusCode() == MatchStatus.ENDED && finalRecord != null && finalRecord.ended()) {
+            FootballResultRecord.Score finalShootOut = finalRecord.finalShootOut();
+            footballDetail = footballDetail.withShootOutScore(finalShootOut == null ? null : finalShootOut.asShootOutScore());
+        }
 
         return FootballAdminMatchDetailResponse.builder()
                 .startAt(match.getStartAt())
                 .statusCode(match.getStatusCode().name())
                 .statusName(match.getStatusCode().getDescription())
+                .result(FootballMatchResultResolver.resolve(match, matchDetailDocument))
                 .homeScore(match.getHomeScore())
                 .awayScore(match.getAwayScore())
                 .currentCommentary(matchDetailDocument.getCurrentCommentary())
@@ -71,7 +78,7 @@ public class FootballAdminMatchDetailService {
     @Transactional
     public void updateMatchScheduledStartAt(Long matchId, MatchScheduledStartAtUpdateRequest request) {
 
-        Match match = findMatchByMatchId(matchId);
+        Match match = lockMatch(matchId);
 
         matchScheduledStartAtUpdater.update(match, request.getStartAt());
     }
@@ -82,10 +89,17 @@ public class FootballAdminMatchDetailService {
     @Transactional
     public void updateMatchStatus(Long matchId, MatchStatusUpdateRequest request) {
 
-        Match match = findMatchByMatchId(matchId);
-        MatchDetailDocument matchDetailDocument = findMatchDetailDocumentByMatchId(matchId);
-
-        updateMatchStatusAndPublishEvent(match, matchDetailDocument, request.getStatus());
+        Match match = lockMatch(matchId);
+        MatchDetailDocument current = findFootballMatchDetailDocumentByMatchId(matchId);
+        MatchStatus status = request.getStatus();
+        FootballDetail detail = resolveFootballDetail(current.getSportDetail());
+        FootballDetail updated = FootballMatchState.updateStatus(
+                detail, match.getStatusCode(), status, match.getHomeScore(), match.getAwayScore());
+        MatchDetailDocument document = current.withSportDetail(updated);
+        if (detail != updated) {
+            matchDetailRepository.upsertMatchDetail(document);
+        }
+        updateMatchStatusAndPublishEvent(match, document, status);
     }
 
     /**
@@ -94,7 +108,9 @@ public class FootballAdminMatchDetailService {
     @Transactional
     public void updateMatchScore(Long matchId, MatchScoreUpdateRequest request) {
 
-        Match match = findMatchByMatchId(matchId);
+        Match match = lockMatch(matchId);
+        Integer oldHome = match.getHomeScore();
+        Integer oldAway = match.getAwayScore();
 
         boolean scoreChanged = !Objects.equals(match.getHomeScore(), request.getHomeScore())
                 || !Objects.equals(match.getAwayScore(), request.getAwayScore());
@@ -106,7 +122,15 @@ public class FootballAdminMatchDetailService {
         match.updateHomeScore(request.getHomeScore());
         match.updateAwayScore(request.getAwayScore());
 
-        eventPublisher.publishScoreChanged(matchId, request.getHomeScore(), request.getAwayScore());
+        if (match.getStatusCode() == MatchStatus.ENDED) {
+            MatchDetailDocument document = findFootballMatchDetailDocumentByMatchId(matchId);
+            FootballDetail detail = FootballMatchState.correctScore(resolveFootballDetail(document.getSportDetail()),
+                    oldHome, oldAway, request.getHomeScore(), request.getAwayScore());
+            matchDetailRepository.upsertMatchDetail(document.withSportDetail(detail));
+        }
+
+        MatchDetailService.afterCommit(() ->
+                eventPublisher.publishScoreChanged(matchId, request.getHomeScore(), request.getAwayScore()));
     }
 
     /**
@@ -115,6 +139,7 @@ public class FootballAdminMatchDetailService {
     @Transactional
     public void updateAdditionalTime(Long matchId, FootballAdditionalTimeUpdateRequest request) {
 
+        lockMatch(matchId);
         MatchDetailDocument matchDetailDocument = findFootballMatchDetailDocumentByMatchId(matchId);
 
         resolveFootballDetail(matchDetailDocument.getSportDetail());
@@ -141,6 +166,7 @@ public class FootballAdminMatchDetailService {
     public void updateFootballStats(Long matchId, FootballStatsUpdateRequest request) {
         validatePossession(request);
 
+        lockMatch(matchId);
         MatchDetailDocument matchDetailDocument = findFootballMatchDetailDocumentByMatchId(matchId);
 
         resolveFootballDetail(matchDetailDocument.getSportDetail());
@@ -182,16 +208,23 @@ public class FootballAdminMatchDetailService {
     @Transactional
     public void updateShootOutScore(Long matchId, FootballShootOutScoreUpdateRequest request) {
 
-        MatchDetailDocument matchDetailDocument = findFootballMatchDetailDocumentByMatchId(matchId);
-        FootballDetail footballDetail = resolveFootballDetail(matchDetailDocument.getSportDetail());
+        Match match = lockMatch(matchId);
+        MatchDetailDocument current = findFootballMatchDetailDocumentByMatchId(matchId);
+        FootballDetail detail = FootballMatchState.updateShootOut(resolveFootballDetail(current.getSportDetail()),
+                match.getStatusCode(), match.getHomeScore(), match.getAwayScore(), request.toFootballShootOutScore());
+        MatchDetailDocument updated = current.withSportDetail(detail);
 
-        FootballDetail newFootballDetail = footballDetail.withShootOutScore(request.toFootballShootOutScore());
-        MatchDetailDocument newMatchDetailDocument = matchDetailDocument.withSportDetail(newFootballDetail);
-
-        footballMatchDetailRepository.updateShootOutScore(matchId, newFootballDetail.getShootOutScore());
-
-        // 승부차기 점수 변경 이벤트 발행
-        eventProcessorRegistry.process(matchDetailDocument, newMatchDetailDocument);
+        if (match.getStatusCode() == MatchStatus.ENDED) {
+            var previous = FootballMatchResultResolver.resolveShootOutScore(match, current);
+            var score = FootballMatchResultResolver.resolveShootOutScore(match, updated);
+            matchDetailRepository.upsertMatchDetail(updated);
+            if (score != null && (previous == null || previous.isShootOutScoreChanged(score))) {
+                MatchDetailService.afterCommit(() -> eventPublisher.publishFootballShootOutScoreChanged(matchId, score));
+            }
+        } else {
+            footballMatchDetailRepository.updateShootOutScore(matchId, detail.getShootOutScore());
+            MatchDetailService.afterCommit(() -> eventProcessorRegistry.process(current, updated));
+        }
     }
 
     /**
@@ -202,31 +235,25 @@ public class FootballAdminMatchDetailService {
     @Transactional
     public void updatePhase(Long matchId, FootballPhaseTransitionRequest request) {
 
-        Match match = findMatchByMatchId(matchId);
-        MatchDetailDocument matchDetailDocument = findMatchDetailDocumentByMatchId(matchId);
+        Match match = lockMatch(matchId);
+        MatchDetailDocument current = findFootballMatchDetailDocumentByMatchId(matchId);
+        validateFootballMatch(match, current);
 
-        validateFootballMatch(match, matchDetailDocument);
+        FootballPhase phase = request.getFootballPhase();
+        MatchStatus previous = match.getStatusCode();
+        validatePhaseTransition(phase, previous);
+        MatchStatus next = switch (phase) {
+            case FIRST_HALF -> MatchStatus.IN_PLAY;
+            case FULL_TIME -> MatchStatus.ENDED;
+            default -> previous;
+        };
 
-        FootballDetail footballDetail = resolveFootballDetail(matchDetailDocument.getSportDetail());
-        FootballPhase newPhase = request.getFootballPhase();
-
-        validatePhaseTransition(newPhase, match.getStatusCode());
-
-        FootballDetail newFootballDetail = footballDetail.withFootballClock(FootballClock.startPhase(newPhase));
-        MatchDetailDocument newMatchDetailDocument = matchDetailDocument.withSportDetail(newFootballDetail);
-
-        footballMatchDetailRepository.updateClock(matchId, newFootballDetail.getClock());
-
-        // Phase 변경 이벤트 발행
-        eventProcessorRegistry.process(matchDetailDocument, newMatchDetailDocument);
-
-        if (newPhase == FootballPhase.FIRST_HALF) {
-            updateMatchStatusAndPublishEvent(match, newMatchDetailDocument, MatchStatus.IN_PLAY);
-        }
-
-        if (newPhase == FootballPhase.FULL_TIME) {
-            updateMatchStatusAndPublishEvent(match, newMatchDetailDocument, MatchStatus.ENDED);
-        }
+        FootballDetail detail = FootballMatchState.updateStatus(resolveFootballDetail(current.getSportDetail()),
+                previous, next, match.getHomeScore(), match.getAwayScore());
+        MatchDetailDocument updated = current.withSportDetail(FootballMatchState.selectPhase(detail, phase));
+        matchDetailRepository.upsertMatchDetail(updated);
+        MatchDetailService.afterCommit(() -> eventProcessorRegistry.process(current, updated));
+        updateMatchStatusAndPublishEvent(match, updated, next);
     }
 
     /**
@@ -235,6 +262,7 @@ public class FootballAdminMatchDetailService {
     @Transactional
     public void correctClock(Long matchId, FootballClockCorrectionRequest request) {
 
+        lockMatch(matchId);
         MatchDetailDocument matchDetailDocument = findFootballMatchDetailDocumentByMatchId(matchId);
 
         FootballDetail footballDetail = resolveFootballDetail(matchDetailDocument.getSportDetail());
@@ -258,6 +286,7 @@ public class FootballAdminMatchDetailService {
     @Transactional
     public void pauseClock(Long matchId) {
 
+        lockMatch(matchId);
         MatchDetailDocument matchDetailDocument = findFootballMatchDetailDocumentByMatchId(matchId);
 
         FootballDetail footballDetail = resolveFootballDetail(matchDetailDocument.getSportDetail());
@@ -283,7 +312,7 @@ public class FootballAdminMatchDetailService {
     @Transactional
     public void resumeClock(Long matchId) {
 
-        Match match = findMatchByMatchId(matchId);
+        Match match = lockMatch(matchId);
         MatchDetailDocument matchDetailDocument = findFootballMatchDetailDocumentByMatchId(matchId);
 
         FootballDetail footballDetail = resolveFootballDetail(matchDetailDocument.getSportDetail());
@@ -310,6 +339,11 @@ public class FootballAdminMatchDetailService {
         footballMatchDetailRepository.updateClock(matchId, newClock);
 
         eventProcessorRegistry.process(matchDetailDocument, newMatchDetailDocument);
+    }
+
+    private Match lockMatch(Long matchId) {
+        return matchRepository.findByIdForUpdate(matchId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.MATCH_NOT_FOUND));
     }
 
     private Match findMatchByMatchId(Long matchId) {
@@ -389,7 +423,8 @@ public class FootballAdminMatchDetailService {
 
         MatchStatusDisplayResponse matchStatusDisplayResponse = matchStatusDisplayResolver.resolve(match, matchDetailDocument);
 
-        eventPublisher.publishMatchStatusChanged(match.getId(), newStatus, matchStatusDisplayResponse.getDisplayText());
+        MatchDetailService.afterCommit(() ->
+                eventPublisher.publishMatchStatusChanged(match.getId(), newStatus, matchStatusDisplayResponse.getDisplayText()));
     }
 
     /**
