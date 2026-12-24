@@ -110,5 +110,4 @@ class MatchLineupAppQueryServiceTest {
 
 		verifyNoInteractions(matchLineupRepository);
 	}
-
 }

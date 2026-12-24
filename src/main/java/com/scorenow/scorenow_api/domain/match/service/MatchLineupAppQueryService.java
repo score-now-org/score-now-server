@@ -1,7 +1,6 @@
 package com.scorenow.scorenow_api.domain.match.service;
 
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import com.scorenow.scorenow_api.domain.match.document.MatchLineupDocument;
 import com.scorenow.scorenow_api.domain.match.dto.response.MatchAppLineupResponse;
@@ -13,7 +12,6 @@ import lombok.RequiredArgsConstructor;
 
 @Service
 @RequiredArgsConstructor
-@Transactional(readOnly = true)
 public class MatchLineupAppQueryService {
 
 	private final MatchLineupRepository matchLineupRepository;
