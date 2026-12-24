@@ -18,6 +18,8 @@ import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
@@ -128,12 +130,7 @@ public class AuthService {
 
                 userLoginHistoryRepository.save(history);
 
-                UserDto userDto = UserDto.builder()
-                                .id(user.getId())
-                                .socialId(user.getSocialId())
-                                .nickname(user.getNickname())
-                                .profileImageUrl(user.getProfileImageUrl())
-                                .build();
+                UserDto userDto = UserDto.from(user);
 
                 return SocialLoginDto.builder()
                                 .accessToken(tokens.getAccessToken())
@@ -189,12 +186,7 @@ public class AuthService {
             
                 user.changeNickname(nickname);
 
-                UserDto userDto = UserDto.builder()
-                                .id(user.getId())
-                                .socialId(user.getSocialId())
-                                .nickname(user.getNickname())
-                                .profileImageUrl(user.getProfileImageUrl())
-                                .build();
+                UserDto userDto = UserDto.from(user);
 
                 return RegisterNicknameDto.builder()
                                 .user(userDto)
@@ -209,14 +201,42 @@ public class AuthService {
          * @return
          */
         public UserDto getProfile(Long id) {
+                return UserDto.from(userReferenceService.requireActiveUser(id));
+        }
 
+        @Transactional
+        public UserDto updateProfile(Long id, UpdateProfileRequestDto request) {
+                if (!request.hasProfileImageUrl() && !request.hasBannerImageUrl()) {
+                        throw new BusinessException(ErrorCode.INVALID_PARAMETER, "변경할 이미지 항목을 지정해 주세요.");
+                }
+                validateImageUrl(request.getProfileImageUrl());
+                validateImageUrl(request.getBannerImageUrl());
                 User user = userReferenceService.requireActiveUser(id);
-                return UserDto.builder()
-                                .id(user.getId())
-                                .socialId(user.getSocialId())
-                                .nickname(user.getNickname())
-                                .profileImageUrl(user.getProfileImageUrl())
-                                .build();
+                if (request.hasProfileImageUrl()) {
+                        user.setProfileImageUrl(request.getProfileImageUrl());
+                }
+                if (request.hasBannerImageUrl()) {
+                        user.setBannerImageUrl(request.getBannerImageUrl());
+                }
+                return UserDto.from(user);
+        }
+
+        private void validateImageUrl(String value) {
+                if (value == null) {
+                        return;
+                }
+                if (value.length() <= 2048) {
+                        try {
+                                URI url = new URI(value);
+                                if (("https".equalsIgnoreCase(url.getScheme()) || "http".equalsIgnoreCase(url.getScheme()))
+                                                && url.getHost() != null && url.getUserInfo() == null && url.getPort() <= 65535) {
+                                        return;
+                                }
+                        } catch (URISyntaxException ignored) {
+                                // URI 파싱 실패도 동일한 입력 오류로 응답한다.
+                        }
+                }
+                throw new BusinessException(ErrorCode.INVALID_PARAMETER, "올바른 이미지 URL을 입력해 주세요.");
         }
 
         /**

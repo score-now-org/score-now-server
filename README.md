@@ -170,6 +170,34 @@ GET /api/v1/community/posts?boardType=SOCCER&sort=RECOMMENDED&cursor=101&cursorL
 
 추천순 조회를 위해 `community_posts`에 `(status, like_count, id)`와 `(category, status, like_count, id)` 복합 인덱스를 정의합니다.
 
+### 사용자 차단과 경기 채팅
+
+아래 API는 `Authorization: Bearer {accessToken}` 헤더가 필요합니다. 차단 내역을 적용하려면 공개 게시글·댓글·채팅 기록을 조회할 때와 WebSocket의 STOMP `CONNECT` 프레임에도 같은 헤더를 보냅니다. 비로그인 조회에는 개인 차단 내역이 적용되지 않습니다.
+
+| 메서드 | 경로 | 동작 |
+| --- | --- | --- |
+| POST | `/api/v1/users/{userId}/block` | 상대를 차단합니다. 이미 차단한 경우에도 성공합니다. |
+| DELETE | `/api/v1/users/{userId}/block` | 차단을 해제합니다. 이미 해제한 경우에도 성공합니다. |
+| GET | `/api/v1/users/me/blocks?size=20` | 최근에 차단한 사용자부터 조회합니다. 기본 20명, 최대 100명입니다. |
+
+목록의 `data.blocks[]`는 `userId`, `nickname`, `profileImageUrl`, `blockedAt`을 담습니다. `data.hasNext`가 참이면 `data.nextCursor`를 다음 요청의 `cursor`로 보냅니다. 자신을 차단하면 `400 U006`, 존재하지 않는 사용자를 차단하면 `404 U001`을 반환합니다.
+
+- 게시글 목록·인기글·상세와 댓글의 `authorId`, 경기 채팅의 `senderId`를 차단할 사용자 ID로 사용합니다. 삭제된 회원의 채팅은 `senderId`가 null일 수 있습니다.
+- 서버는 페이지 크기를 적용하기 전에 차단한 사람의 글·댓글·채팅을 제외합니다. 차단한 사람의 글을 직접 열면 `404 CO002`를 반환합니다. 상대에게 알림을 보내지 않으며 상대방 화면은 바뀌지 않습니다.
+- 경기 채팅 기록은 `GET /api/v1/chat/{matchId}/history`, 실시간 구독 경로는 `/sub/matches/{matchId}/chat/messages`입니다. 차단·해제 후 이미 연결된 기기에도 다음 메시지부터 반영됩니다. 화면에 남아 있는 이전 데이터는 앱에서 다시 조회합니다.
+- 게시글 제목·본문 작성 및 수정, 댓글·답글과 채팅 전송 시 관리자가 설정한 금칙어를 지정된 문구로 치환합니다. 영문 대소문자, 전각 영문, 글자 사이의 공백·기호도 검사합니다. 초기 규칙은 `***`로 치환합니다.
+
+### 프로필과 기기 알림
+
+- `PATCH /api/v1/auth/profile`에 `{"profileImageUrl":"https://cdn.example.com/p.jpg","bannerImageUrl":null}`을 전송합니다. 생략한 필드는 유지하고 null은 삭제합니다. 하나 이상의 필드를 보내야 하며 HTTP 또는 HTTPS URL은 2,048자까지 허용합니다. 응답은 `GET /api/v1/auth/profile`과 같습니다. 채팅 기록과 새 메시지에는 현재 프로필 사진이 표시됩니다.
+- 로그인 또는 FCM 토큰 갱신 시 `PUT /api/v1/users/me/fcm-tokens`에 `{"platform":"IOS","token":"example-token"}`을 보냅니다. 플랫폼은 `IOS` 또는 `AOS`, 토큰은 공백 없는 출력 가능한 ASCII 문자 1~512자입니다. 같은 토큰은 마지막으로 등록한 계정에만 연결됩니다.
+- 특정 기기는 `DELETE /api/v1/users/me/fcm-tokens` 요청 본문에 `{"token":"example-token"}`을 보내 해제합니다. 로그아웃·탈퇴 시 해당 계정의 모든 기기 토큰이 해제됩니다.
+- 관리자 플랫폼 발송은 기존 `ios`·`aos` 토픽을 사용합니다. 관심경기 알림은 해당 경기를 등록한 활성 회원의 기기 토큰으로만 발송합니다.
+
+### 관심경기 연동
+
+로그인 후 `PUT /api/v1/users/me/favorite-matches/{matchId}`로 등록하고 `DELETE`로 해제합니다. 관심경기 탭과 더보기 메뉴는 `GET /api/v1/users/me/favorite-matches`를 함께 사용합니다. [관심경기 앱 연동 가이드](FAVORITE_MATCH_APP_GUIDE.md)에 별표 표시, 목록 페이지 처리, 알림 수신 방법을 정리했습니다.
+
 ---
 
 ## 💻 Coding Convention

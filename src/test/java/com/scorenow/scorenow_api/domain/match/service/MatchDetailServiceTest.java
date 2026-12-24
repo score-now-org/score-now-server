@@ -1,6 +1,10 @@
 package com.scorenow.scorenow_api.domain.match.service;
 
+import com.scorenow.scorenow_api.domain.match.service.sportdetail.synchronizer.AutomaticBetsViewSnapshotMapper;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.scorenow.scorenow_api.domain.common.enums.DataOrigin;
+import com.scorenow.scorenow_api.external.betsapi.dto.BetsFootballViewResponse;
 import com.scorenow.scorenow_api.domain.match.document.MatchDetailDocument;
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.baseball.BaseballBase;
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.baseball.BaseballBaseStates;
@@ -16,6 +20,8 @@ import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.Foot
 import com.scorenow.scorenow_api.domain.match.dto.response.statusdisplay.MatchStatusDisplayResponse;
 import com.scorenow.scorenow_api.domain.match.dto.sync.MatchDetailSyncSnapshot;
 import com.scorenow.scorenow_api.domain.match.dto.sync.MatchDetailSyncStadium;
+import com.scorenow.scorenow_api.domain.match.dto.sync.MatchViewRequest;
+import com.scorenow.scorenow_api.external.betsapi.dto.BetsScorePair;
 import com.scorenow.scorenow_api.domain.match.entity.Match;
 import com.scorenow.scorenow_api.domain.match.entity.MatchStatus;
 import com.scorenow.scorenow_api.domain.match.realtime.MatchRealtimeEventPublisher;
@@ -70,79 +76,25 @@ class MatchDetailServiceTest {
     @Mock
     private TeamExternalLookupService teamExternalLookupService;
 
-    @ParameterizedTest
-    @CsvSource({
-            "EXTRA_SECOND_HALF, 2, 1, 1, 1",
-            "EXTRA_SECOND_HALF, 2, 1, 3, 0",
-            "SECOND_HALF, 1, 1, 2, 1"
-    })
-    void 첫_종료_View의_유효한_총점을_저장하고_승부차기_점수는_별도로_관리한다(
-            FootballPhase phase, int previousHome, int previousAway, int incomingHome, int incomingAway) {
+    @Test
+    void 축구_View_종료에서_요약보다_연장_포함_총점을_저장한다() throws Exception {
         Long matchId = 10L;
-        Match match = Match.builder()
-                .id(matchId)
-                .statusCode(MatchStatus.IN_PLAY)
-                .homeScore(previousHome)
-                .awayScore(previousAway)
-                .build();
-        FootballDetail currentDetail = FootballDetail.builder()
-                .clock(FootballClock.builder().phase(phase).build())
-                .build();
-        FootballShootOutScore penalties = FootballShootOutScore.builder().homeScore(5).awayScore(4).build();
-        FootballDetail incomingDetail = FootballDetail.builder().shootOutScore(penalties).build();
-        MatchDetailSyncSnapshot snapshot = new MatchDetailSyncSnapshot(
-                DataOrigin.BETS, SportCode.FOOTBALL, matchId, "1", null, null,
-                incomingHome, incomingAway, MatchStatus.ENDED, null, incomingDetail);
-        given(matchRepository.findByIdForUpdate(matchId)).willReturn(Optional.of(match));
-        given(matchDetailRepository.findById(matchId)).willReturn(Optional.of(footballDocument(matchId, currentDetail)));
-        given(matchStatusDisplayResolver.resolve(eq(match), any(MatchDetailDocument.class)))
-                .willReturn(MatchStatusDisplayResponse.builder().displayText("종료").build());
-
-        matchDetailService.updateInplayMatchDetail(snapshot);
-
-        assertThat(match.getStatusCode()).isEqualTo(MatchStatus.ENDED);
-        assertThat(match.getHomeScore()).isEqualTo(incomingHome);
-        assertThat(match.getAwayScore()).isEqualTo(incomingAway);
-        ArgumentCaptor<MatchDetailDocument> captor = ArgumentCaptor.forClass(MatchDetailDocument.class);
-        then(matchDetailRepository).should().upsertMatchDetail(captor.capture());
-        FootballDetail mergedDetail = (FootballDetail) captor.getValue().getSportDetail();
-        assertThat(mergedDetail.getShootOutScore().getHomeScore()).isEqualTo(5);
-        assertThat(mergedDetail.getShootOutScore().getAwayScore()).isEqualTo(4);
-        then(eventPublisher).should().publishScoreChanged(matchId, incomingHome, incomingAway);
-        then(eventPublisher).should().publishMatchStatusChanged(matchId, MatchStatus.ENDED, "종료");
-        then(eventPublisher).shouldHaveNoMoreInteractions();
-    }
-
-    @ParameterizedTest
-    @CsvSource({", , 2, 1", "0, 0, 0, 0"})
-    void 종료_View의_점수가_없으면_기존_총점을_유지하고_명시적인_0은_저장한다(
-            Integer incomingHome, Integer incomingAway, int expectedHome, int expectedAway) {
-        Long matchId = 10L;
-        Match match = Match.builder()
-                .id(matchId)
-                .statusCode(MatchStatus.IN_PLAY)
-                .homeScore(2)
-                .awayScore(1)
-                .build();
-        MatchDetailSyncSnapshot snapshot = new MatchDetailSyncSnapshot(
-                DataOrigin.BETS, SportCode.FOOTBALL, matchId, "1", null, null,
-                incomingHome, incomingAway, MatchStatus.ENDED, null, FootballDetail.empty());
+        Match match = Match.builder().dataOrigin(DataOrigin.BETS).id(matchId).apiMatchId("api-1000").sportId(1L).statusCode(MatchStatus.IN_PLAY)
+                .homeScore(1).awayScore(1).build();
         given(matchRepository.findByIdForUpdate(matchId)).willReturn(Optional.of(match));
         given(matchDetailRepository.findById(matchId))
                 .willReturn(Optional.of(footballDocument(matchId, FootballDetail.empty())));
         given(matchStatusDisplayResolver.resolve(eq(match), any(MatchDetailDocument.class)))
-                .willReturn(MatchStatusDisplayResponse.builder().displayText("종료").build());
+                .willReturn(MatchStatusDisplayResponse.builder().displayText("연장 홈승").build());
+        var view = new ObjectMapper().disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).readValue("""
+                {"sport_id":"1","time_status":"3","ss":"1-1","scores":{"3":{"home":"2","away":"1"}}}
+                """, BetsFootballViewResponse.ViewResult.class);
 
-        matchDetailService.updateInplayMatchDetail(snapshot);
+        matchDetailService.updateViewMatchDetail(MatchViewRequest.from(match),
+                AutomaticBetsViewSnapshotMapper.football(matchId, view, null, FootballDetail.empty()));
 
-        assertThat(match.getStatusCode()).isEqualTo(MatchStatus.ENDED);
-        assertThat(match.getHomeScore()).isEqualTo(expectedHome);
-        assertThat(match.getAwayScore()).isEqualTo(expectedAway);
-        if (incomingHome != null) {
-            then(eventPublisher).should().publishScoreChanged(matchId, expectedHome, expectedAway);
-        }
-        then(eventPublisher).should().publishMatchStatusChanged(matchId, MatchStatus.ENDED, "종료");
-        then(eventPublisher).shouldHaveNoMoreInteractions();
+        assertThat(match.getHomeScore()).isEqualTo(2);
+        assertThat(match.getAwayScore()).isEqualTo(1);
     }
 
     @ParameterizedTest
@@ -150,8 +102,8 @@ class MatchDetailServiceTest {
     void 쓰기_잠금_후_진행_중_자동_경기가_아니면_View_응답을_저장하지_않는다(
             MatchStatus status, boolean manual) {
         Long matchId = 10L;
-        Match match = Match.builder()
-                .id(matchId)
+        Match match = Match.builder().dataOrigin(DataOrigin.BETS)
+                .id(matchId).apiMatchId("api-1000").sportId(1L)
                 .statusCode(status)
                 .isManual(manual)
                 .homeScore(2)
@@ -162,7 +114,7 @@ class MatchDetailServiceTest {
                 1, 1, MatchStatus.IN_PLAY, null, BaseballDetail.empty());
         given(matchRepository.findByIdForUpdate(matchId)).willReturn(Optional.of(match));
 
-        matchDetailService.updateInplayMatchDetail(snapshot);
+        matchDetailService.updateViewMatchDetail(new MatchViewRequest(matchId, "api-1000", 1L, MatchStatus.IN_PLAY), snapshot);
 
         assertThat(match.getStatusCode()).isEqualTo(status);
         assertThat(match.getHomeScore()).isEqualTo(2);
@@ -174,9 +126,9 @@ class MatchDetailServiceTest {
     }
 
     @Test
-    void 진행중_경기_상세_동기화시_MatchDetailDocument가_없으면_예외가_발생한다() {
+    void 진행중_자동_경기의_상세가_누락됐으면_생성한다() {
         Long matchId = 10L;
-        Match match = Match.builder()
+        Match match = Match.builder().dataOrigin(DataOrigin.BETS)
                 .id(matchId)
                 .apiMatchId("api-1000")
                 .sportId(1L)
@@ -199,15 +151,14 @@ class MatchDetailServiceTest {
         given(matchRepository.findByIdForUpdate(matchId)).willReturn(Optional.of(match));
         given(matchDetailRepository.findById(matchId)).willReturn(Optional.empty());
 
-        assertThatThrownBy(() -> matchDetailService.updateInplayMatchDetail(snapshot))
-                .isInstanceOf(BusinessException.class)
-                .hasMessage(ErrorCode.MATCH_DETAIL_NOT_FOUND.getMessage());
+        assertThat(matchDetailService.updateViewMatchDetail(MatchViewRequest.from(match), snapshot)).isTrue();
+        then(matchDetailRepository).should().upsertMatchDetail(any(MatchDetailDocument.class));
     }
 
     @Test
     void 야구_View_동기화시_Bets_이닝_정보만_교체하고_관리자_상세_정보는_보존한다() {
         Long matchId = 10L;
-        Match match = Match.builder()
+        Match match = Match.builder().dataOrigin(DataOrigin.BETS)
                 .id(matchId)
                 .apiMatchId("api-1000")
                 .sportId(9L)
@@ -265,7 +216,7 @@ class MatchDetailServiceTest {
         given(matchDetailRepository.findById(matchId)).willReturn(Optional.of(currentDocument));
         givenBaseballTeamMapping();
 
-        matchDetailService.updateInplayMatchDetail(snapshot);
+        matchDetailService.updateViewMatchDetail(MatchViewRequest.from(match), snapshot);
 
         ArgumentCaptor<MatchDetailDocument> newDocumentCaptor =
                 ArgumentCaptor.forClass(MatchDetailDocument.class);
@@ -294,7 +245,7 @@ class MatchDetailServiceTest {
     @Test
     void 야구_View_동기화시_점수_상태_경기장을_함께_갱신한다() {
         Long matchId = 10L;
-        Match match = Match.builder()
+        Match match = Match.builder().dataOrigin(DataOrigin.BETS)
                 .id(matchId)
                 .apiMatchId("api-1000")
                 .sportId(9L)
@@ -320,7 +271,8 @@ class MatchDetailServiceTest {
                 3,
                 MatchStatus.ENDED,
                 stadium,
-                BaseballDetail.empty());
+                BaseballDetail.empty(),
+                null, new BetsScorePair(2, 3));
         MatchStatusDisplayResponse statusDisplay = MatchStatusDisplayResponse.builder()
                 .displayText("경기 종료")
                 .build();
@@ -338,7 +290,7 @@ class MatchDetailServiceTest {
         given(matchStatusDisplayResolver.resolve(eq(match), any(MatchDetailDocument.class)))
                 .willReturn(statusDisplay);
 
-        matchDetailService.updateInplayMatchDetail(snapshot);
+        matchDetailService.updateViewMatchDetail(MatchViewRequest.from(match), snapshot);
 
         assertThat(match.getHomeScore()).isEqualTo(2);
         assertThat(match.getAwayScore()).isEqualTo(3);
@@ -347,14 +299,13 @@ class MatchDetailServiceTest {
         then(eventPublisher).should().publishScoreChanged(matchId, 2, 3);
         then(eventPublisher).should()
                 .publishMatchStatusChanged(matchId, MatchStatus.ENDED, "경기 종료");
-        then(eventProcessorRegistry).should().process(eq(currentDocument), any(MatchDetailDocument.class));
-        then(matchDetailRepository).should().upsertMatchDetail(any(MatchDetailDocument.class));
+        then(eventProcessorRegistry).shouldHaveNoInteractions();
     }
 
     @Test
     void 야구_View의_팀이_정확히_반대이면_팀만_교정하고_실시간_이벤트는_발행하지_않는다() {
         Long matchId = 10L;
-        Match match = Match.builder()
+        Match match = Match.builder().dataOrigin(DataOrigin.BETS)
                 .id(matchId)
                 .apiMatchId("api-1000")
                 .sportId(9L)
@@ -382,7 +333,7 @@ class MatchDetailServiceTest {
         given(matchDetailRepository.findById(matchId)).willReturn(Optional.of(currentDocument));
         givenBaseballTeamMapping();
 
-        matchDetailService.updateInplayMatchDetail(snapshot);
+        matchDetailService.updateViewMatchDetail(MatchViewRequest.from(match), snapshot);
 
         assertThat(match.getHomeId()).isEqualTo(1L);
         assertThat(match.getAwayId()).isEqualTo(2L);
@@ -394,7 +345,7 @@ class MatchDetailServiceTest {
     @Test
     void 야구_View의_팀이_기존_팀과_다르면_교정하지_않고_예외가_발생한다() {
         Long matchId = 10L;
-        Match match = Match.builder()
+        Match match = Match.builder().dataOrigin(DataOrigin.BETS)
                 .id(matchId)
                 .apiMatchId("api-1000")
                 .sportId(9L)
@@ -420,7 +371,7 @@ class MatchDetailServiceTest {
         given(matchRepository.findByIdForUpdate(matchId)).willReturn(Optional.of(match));
         givenBaseballTeamMapping();
 
-        assertThatThrownBy(() -> matchDetailService.updateInplayMatchDetail(snapshot))
+        assertThatThrownBy(() -> matchDetailService.updateViewMatchDetail(MatchViewRequest.from(match), snapshot))
                 .isInstanceOf(BusinessException.class)
                 .hasMessage("야구 View API 경기 팀 정보가 기존 Match와 일치하지 않습니다.");
 
@@ -435,7 +386,7 @@ class MatchDetailServiceTest {
     @Test
     void 야구_View에서_연장_이닝이_사라져도_기존_10회부터_12회까지_보존한다() {
         Long matchId = 10L;
-        Match match = Match.builder()
+        Match match = Match.builder().dataOrigin(DataOrigin.BETS)
                 .id(matchId)
                 .apiMatchId("api-1000")
                 .sportId(9L)
@@ -483,7 +434,7 @@ class MatchDetailServiceTest {
         given(matchDetailRepository.findById(matchId)).willReturn(Optional.of(currentDocument));
         givenBaseballTeamMapping();
 
-        matchDetailService.updateInplayMatchDetail(snapshot);
+        matchDetailService.updateViewMatchDetail(MatchViewRequest.from(match), snapshot);
 
         ArgumentCaptor<MatchDetailDocument> documentCaptor =
                 ArgumentCaptor.forClass(MatchDetailDocument.class);

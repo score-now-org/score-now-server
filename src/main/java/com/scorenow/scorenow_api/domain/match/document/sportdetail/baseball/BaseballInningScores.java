@@ -75,6 +75,17 @@ public class BaseballInningScores {
         return BaseballInningScores.of(merged);
     }
 
+    public BaseballInningScores swapSides() {
+        Map<BaseballHalfInning, Integer> swapped = new EnumMap<>(BaseballHalfInning.class);
+        for (int inning = BaseballHalfInning.getMinInning(); inning <= BaseballHalfInning.getMaxInning(); inning++) {
+            BaseballHalfInning top = BaseballHalfInning.getTopInning(inning);
+            BaseballHalfInning bottom = BaseballHalfInning.getBottomInning(inning);
+            swapped.put(top, scoresByHalfInning.get(bottom));
+            swapped.put(bottom, scoresByHalfInning.get(top));
+        }
+        return BaseballInningScores.of(swapped);
+    }
+
     /**
      * 홈팀 총점을 계산한다. (Bottom)
      */

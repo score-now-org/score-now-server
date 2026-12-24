@@ -28,6 +28,9 @@ public interface MatchAppApiDocs {
 			일반 경기 ID는 진행 중·예정·종료 상태 그룹, 시작 시간, 리그 표시 우선순위(leagueDisplayPriority), 경기 ID 순으로 정렬합니다.
 			리그 표시 우선순위는 숫자가 작을수록 먼저 표시하며, 일반 경기가 없으면 빈 배열을 반환합니다.
 			POSTPONED, CANCELLED, ABANDONED 상태의 경기는 homeScore와 awayScore를 null로 반환합니다.
+			축구 경기는 총점과 승부차기 점수(shootOutScore)를 따로 제공합니다.
+			finishType은 확정된 종료 방식이며 REGULATION, EXTRA_TIME, PENALTY_SHOOTOUT 중 하나입니다.
+			승부차기 종료의 표시 문구는 무승부이며 statusDisplay.detail로 실제 승리팀을 확인합니다.
 			각 경기에는 매핑된 경기장이 있으면 경기장명과 도시명을 반환하고, 없으면 stadium을 null로 반환합니다.
 			
 			아래 응답 data 일부의 화면 표시 순서는 1701 → 1702 → 1661 → 1662 → 1663입니다.
@@ -57,7 +60,15 @@ public interface MatchAppApiDocs {
 
 	@Operation(
 		summary = "앱 경기 상세 조회",
-		description = "경기의 공통 정보와 지원 종목의 상세 정보를 조회합니다. POSTPONED, CANCELLED, ABANDONED 상태의 경기는 homeScore와 awayScore를 null로 반환합니다."
+		description = """
+			경기의 공통 정보와 지원 종목의 상세 정보를 조회합니다.
+			축구 종료 결과의 예시는 아래와 같습니다.
+			- 정규시간 2-1 홈승, REGULATION
+			- 연장전 1-2 연장 홈패, EXTRA_TIME
+			- 총점 1-1 및 승부차기 3-4, PENALTY_SHOOTOUT, 무승부 문구와 AWAY_WIN
+			- 총점 미확정, 종료 문구와 UNKNOWN, 종료 방식과 승부차기 점수는 null
+			POSTPONED, CANCELLED, ABANDONED 상태의 경기는 homeScore와 awayScore를 null로 반환합니다.
+			"""
 	)
 	ApiResponse<MatchAppDetailResponse> getMatch(
 		@Parameter(description = "경기 ID", example = "1001")

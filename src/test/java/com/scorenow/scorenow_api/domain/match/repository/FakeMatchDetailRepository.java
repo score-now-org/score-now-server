@@ -1,6 +1,7 @@
 package com.scorenow.scorenow_api.domain.match.repository;
 
 import com.scorenow.scorenow_api.domain.match.document.MatchDetailDocument;
+import com.scorenow.scorenow_api.domain.match.document.sportdetail.SportDetail;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.*;
@@ -62,6 +63,19 @@ public class FakeMatchDetailRepository implements MatchDetailRepository {
 
         ReflectionTestUtils.setField(saved, "type", matchDetailDocument.getType());
         ReflectionTestUtils.setField(saved, "sportDetail", matchDetailDocument.getSportDetail());
+    }
+
+    @Override
+    public void updateFootballResultRecord(Long matchId,
+            com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballResultRecord record) {
+        MatchDetailDocument current = database.get(matchId);
+        var detail = (com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballDetail) current.getSportDetail();
+        database.put(matchId, current.withSportDetail(detail.toBuilder().resultRecord(record).build()));
+    }
+
+    @Override
+    public void updateSnapshotDetail(MatchDetailDocument current, SportDetail incoming, SportDetail merged) {
+        database.put(current.getId(), current.withSportDetail(merged));
     }
 
     @Override

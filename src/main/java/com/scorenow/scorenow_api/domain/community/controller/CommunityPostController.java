@@ -41,13 +41,14 @@ public class CommunityPostController {
 
 	@GetMapping
 	public ApiResponse<CommunityPostSliceResponse> getPosts(
+		@AuthenticationPrincipal Long viewerId,
 		@RequestParam(defaultValue = "ALL") CommunityBoardType boardType,
 		@RequestParam(defaultValue = "LATEST") CommunityPostSort sort,
 		@RequestParam(required = false) Long cursor,
 		@RequestParam(required = false) Long cursorLikeCount,
 		@RequestParam(defaultValue = DEFAULT_SIZE) int size
 	) {
-		return ApiResponse.success(queryService.getPosts(boardType, sort, cursor, cursorLikeCount, size));
+		return ApiResponse.success(queryService.getPosts(viewerId, boardType, sort, cursor, cursorLikeCount, size));
 	}
 
 	@GetMapping("/me")
@@ -61,16 +62,18 @@ public class CommunityPostController {
 
 	@GetMapping("/popular-rolling")
 	public ApiResponse<List<CommunityPostListResponse>> getPopularRollingPosts(
+		@AuthenticationPrincipal Long viewerId,
 		@RequestParam(defaultValue = DEFAULT_POPULAR_SIZE) int size
 	) {
-		return ApiResponse.success(queryService.getPopularRollingPosts(size));
+		return ApiResponse.success(queryService.getPopularRollingPosts(viewerId, size));
 	}
 
 	@GetMapping("/popular-top")
 	public ApiResponse<List<CommunityPostListResponse>> getPopularTopPosts(
+		@AuthenticationPrincipal Long viewerId,
 		@RequestParam(defaultValue = DEFAULT_POPULAR_TOP_SIZE) int size
 	) {
-		return ApiResponse.success(queryService.getPopularTopPosts(size));
+		return ApiResponse.success(queryService.getPopularTopPosts(viewerId, size));
 	}
 
 	@GetMapping("/{postId}")

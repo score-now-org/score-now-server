@@ -7,6 +7,10 @@ public record BetsScorePair(int home, int away) {
 
     private static final Pattern SCORE = Pattern.compile("([0-9]+)\\s*-\\s*([0-9]+)");
 
+    public static BetsScorePair parseParts(String home, String away) {
+        return home == null || away == null ? null : parse(home.strip() + "-" + away.strip());
+    }
+
     public static BetsScorePair parse(String ss) {
         if (ss == null) {
             return null;

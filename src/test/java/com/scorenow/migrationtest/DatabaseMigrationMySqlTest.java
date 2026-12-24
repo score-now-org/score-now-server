@@ -41,6 +41,8 @@ import com.scorenow.scorenow_api.global.config.AdminFeatureMigrations;
 import com.scorenow.scorenow_api.global.config.LeagueMigrations;
 import com.zaxxer.hikari.HikariDataSource;
 
+import com.scorenow.scorenow_api.global.config.UserContentMigrations;
+import com.scorenow.scorenow_api.global.config.FavoriteMatchMigrations;
 import db.migration.SchemaMigration;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -73,6 +75,40 @@ class DatabaseMigrationMySqlTest {
              Statement statement = connection.createStatement()) {
             statement.execute("DROP DATABASE `" + schema + "`");
         }
+    }
+
+    @Test
+    void favoriteMatchesKeepOneRowPerAccountAndCleanUpOnDeletion() throws Exception {
+        createCoreTables();
+        execute("CREATE TABLE matches (id BIGINT PRIMARY KEY)");
+        execute("INSERT INTO users (id) VALUES (1), (2)");
+        execute("INSERT INTO matches (id) VALUES (42)");
+        run(flyway(new FavoriteMatchMigrations.V20261216_02__FavoriteMatches()));
+        execute("INSERT INTO user_favorite_matches (user_id, match_id) VALUES (1, 42), (2, 42)");
+        assertThrows(java.sql.SQLIntegrityConstraintViolationException.class,
+                () -> execute("INSERT INTO user_favorite_matches (user_id, match_id) VALUES (1, 42)"));
+        execute("DELETE FROM users WHERE id = 1");
+        assertThat(scalar("SELECT COUNT(*) FROM user_favorite_matches")).isOne();
+        execute("DELETE FROM matches WHERE id = 42");
+        assertThat(scalar("SELECT COUNT(*) FROM user_favorite_matches")).isZero();
+    }
+
+    @Test
+    void userContentMigrationKeepsExistingImagesAndModerationRules() throws Exception {
+        createCoreTables();
+        execute("ALTER TABLE users ADD profile_image_url VARCHAR(255) NULL");
+        execute("INSERT INTO users (id, profile_image_url) VALUES (1, 'original'), (2, NULL)");
+        execute("CREATE TABLE forbidden_words (id BIGINT AUTO_INCREMENT PRIMARY KEY, word VARCHAR(100), replacement VARCHAR(100), created_at DATETIME(6), updated_at DATETIME(6))");
+        execute("INSERT INTO forbidden_words (word, replacement) VALUES ('custom', 'keep')");
+        run(flyway(new UserContentMigrations.V20261216_01__UserContent()));
+        assertThat(scalar("SELECT COUNT(*) FROM users WHERE profile_image_url = 'original' AND banner_image_url IS NULL")).isOne();
+        assertThat(scalar("SELECT COUNT(*) FROM forbidden_words")).isOne();
+        execute("INSERT INTO user_blocks (blocker_id, blocked_id) VALUES (1, 2)");
+        execute("INSERT INTO user_fcm_tokens (user_id, token, platform) VALUES (1, 'Token', 'IOS'), (1, 'token', 'IOS')");
+        assertThat(scalar("SELECT COUNT(*) FROM user_fcm_tokens")).isEqualTo(2);
+        execute("DELETE FROM users WHERE id = 1");
+        assertThat(scalar("SELECT COUNT(*) FROM user_blocks")).isZero();
+        assertThat(scalar("SELECT COUNT(*) FROM user_fcm_tokens")).isZero();
     }
 
     @Test

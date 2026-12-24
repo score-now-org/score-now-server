@@ -6,6 +6,7 @@ import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.Foot
 import com.scorenow.scorenow_api.domain.match.dto.sse.*;
 import com.scorenow.scorenow_api.domain.match.entity.MatchStatus;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 
 import static com.scorenow.scorenow_api.domain.match.realtime.MatchRealtimeEventType.*;
@@ -15,6 +16,12 @@ import static com.scorenow.scorenow_api.domain.match.realtime.MatchRealtimeEvent
 public class MatchRealtimeEventPublisher {
 
     private final MatchSseEmitterRegistry registry;
+    private final ApplicationEventPublisher events;
+
+    private void publish(MatchRealtimeEvent<?> event) {
+        registry.sendToMatch(event.getMatchId(), event.getType(), event);
+        events.publishEvent(event);
+    }
 
     /**
      * 중계 멘트 변경 이벤트 발행
@@ -30,7 +37,7 @@ public class MatchRealtimeEventPublisher {
         MatchRealtimeEvent<MatchCommentaryChangedPayload> data =
                 MatchRealtimeEvent.of(COMMENTARY_CHANGED, matchId, payload);
 
-        registry.sendToMatch(matchId, COMMENTARY_CHANGED.name(), data);
+        publish(data);
     }
 
     /**
@@ -49,7 +56,7 @@ public class MatchRealtimeEventPublisher {
         MatchRealtimeEvent<MatchScoreChangedPayload> data =
                 MatchRealtimeEvent.of(SCORE_CHANGED, matchId, payload);
 
-        registry.sendToMatch(matchId, SCORE_CHANGED.name(), data);
+        publish(data);
     }
 
     /**
@@ -66,7 +73,7 @@ public class MatchRealtimeEventPublisher {
         MatchRealtimeEvent<MatchStatusChangedPayload> data =
                 MatchRealtimeEvent.of(MATCH_STATUS_CHANGED, matchId, payload);
 
-        registry.sendToMatch(matchId, MATCH_STATUS_CHANGED.name(), data);
+        publish(data);
     }
 
     /**
@@ -104,7 +111,7 @@ public class MatchRealtimeEventPublisher {
 
         MatchRealtimeEvent<FootballShootOutScoreChangePayload> data = MatchRealtimeEvent.of(FOOTBALL_SHOOT_OUT_SCORE_CHANGED, matchId, payload);
 
-        registry.sendToMatch(matchId, FOOTBALL_SHOOT_OUT_SCORE_CHANGED.name(), data);
+        publish(data);
     }
 
     /**

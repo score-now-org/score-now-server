@@ -86,6 +86,7 @@ public enum ErrorCode {
 	REJOIN_RESTRICTED(HttpStatus.CONFLICT, "U003", "재가입이 제한된 계정입니다."),
 	NICKNAME_RESTRICTED(HttpStatus.CONFLICT, "U004", "60일 이내 닉네임 재설정 불가합니다."),
 	USER_INACTIVE(HttpStatus.FORBIDDEN, "U005", "이용할 수 없는 계정입니다."),
+	SELF_BLOCK_NOT_ALLOWED(HttpStatus.BAD_REQUEST, "U006", "자기 자신을 차단할 수 없습니다."),
 
 	// Token
 	TOKEN_EXPIRED(HttpStatus.UNAUTHORIZED, "A001", "만료된 토큰입니다."),

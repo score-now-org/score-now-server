@@ -14,7 +14,13 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
-import org.mockito.InjectMocks;
+import org.junit.jupiter.api.BeforeEach;
+import com.scorenow.scorenow_api.domain.match.repository.jpa.MatchRepository;
+import com.scorenow.scorenow_api.domain.sport.repository.SportExternalMappingRepository;
+import com.scorenow.scorenow_api.domain.sport.entity.SportExternalMapping;
+import java.util.HashMap;
+import java.util.Optional;
+import java.util.Map;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -22,6 +28,7 @@ import com.scorenow.scorenow_api.domain.match.document.MatchLineupDocument;
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballDetail;
 import com.scorenow.scorenow_api.domain.match.dto.sync.MatchDetailSyncSnapshot;
 import com.scorenow.scorenow_api.domain.match.entity.Match;
+import com.scorenow.scorenow_api.domain.common.enums.DataOrigin;
 import com.scorenow.scorenow_api.domain.match.entity.MatchStatus;
 import com.scorenow.scorenow_api.domain.match.redis.InplayRedisService;
 import com.scorenow.scorenow_api.domain.match.repository.mongo.MatchLineupRepository;
@@ -34,7 +41,6 @@ import com.scorenow.scorenow_api.external.betsapi.dto.BetsFootballViewResponse;
 @ExtendWith(MockitoExtension.class)
 class FootballInplayMatchDetailSynchronizerTest {
 
-	@InjectMocks
 	private FootballInplayMatchDetailSynchronizer synchronizer;
 
 	@Mock
@@ -52,6 +58,27 @@ class FootballInplayMatchDetailSynchronizerTest {
 	@Mock
 	private FootballDetailNormalizer normalizer;
 
+    @Mock
+    private MatchRepository matchRepository;
+    @Mock
+    private SportExternalMappingRepository sports;
+    private final Map<Long, Match> matchesById = new HashMap<>();
+
+    @BeforeEach
+    void setUp() {
+        var batch = new MatchViewBatchSync(matchRepository, sports);
+        synchronizer = new FootballInplayMatchDetailSynchronizer(betsApiClient, matchDetailService, normalizer, batch, matchLineupRepository, inplayRedisService);
+        lenient().when(matchRepository.findAllById(any())).thenAnswer(invocation -> {
+            Iterable<Long> ids = invocation.getArgument(0);
+            var result = new ArrayList<Match>();
+            ids.forEach(id -> result.add(matchesById.get(id)));
+            return result;
+        });
+        lenient().when(sports.findByProviderAndApiSportId(DataOrigin.BETS, "1"))
+                .thenReturn(Optional.of(SportExternalMapping.of(DataOrigin.BETS, "1", 10L)));
+        lenient().when(matchDetailService.updateViewMatchDetail(any(), any())).thenReturn(true);
+    }
+
 	@ParameterizedTest
 	@CsvSource({"0-0, 0, 0", "2-1, 2, 1", "2-, ,", "'', ,", ", ,", "-1-0, ,", "2-오류, ,"})
 	void 원본_ss에서_완전한_점수_쌍만_동기화에_전달한다(String ss, Integer home, Integer away) {
@@ -64,10 +91,22 @@ class FootballInplayMatchDetailSynchronizerTest {
 		synchronizer.sync(SportCode.FOOTBALL, List.of(match));
 
 		ArgumentCaptor<MatchDetailSyncSnapshot> captor = ArgumentCaptor.forClass(MatchDetailSyncSnapshot.class);
-		verify(matchDetailService).updateInplayMatchDetail(captor.capture());
+		verify(matchDetailService).updateViewMatchDetail(any(), captor.capture());
 		assertThat(captor.getValue().homeScore()).isEqualTo(home);
 		assertThat(captor.getValue().awayScore()).isEqualTo(away);
 	}
+
+    @ParameterizedTest
+    @CsvSource({"0, 0", "10, 1", "11, 2"})
+    void 종목별_경기_수에_맞춰_View만_호출한다(int targets, int calls) {
+        var matches = createMatches(targets);
+        if (calls > 0) {
+            given(betsApiClient.getFootballEventView(anyString())).willReturn(createResponse());
+        }
+        synchronizer.sync(SportCode.FOOTBALL, matches);
+        verify(betsApiClient, times(calls)).getFootballEventView(anyString());
+        org.mockito.Mockito.verifyNoMoreInteractions(betsApiClient);
+    }
 
 	@Test
 	@DisplayName("경기가 10개를 초과하면 View API를 10개 단위로 호출한다.")
@@ -125,7 +164,7 @@ class FootballInplayMatchDetailSynchronizerTest {
 
 		ArgumentCaptor<MatchDetailSyncSnapshot> snapshotCaptor =
 			ArgumentCaptor.forClass(MatchDetailSyncSnapshot.class);
-		verify(matchDetailService).updateInplayMatchDetail(snapshotCaptor.capture());
+		verify(matchDetailService).updateViewMatchDetail(any(), snapshotCaptor.capture());
 		verify(matchLineupRepository).findByIdIn(List.of(1L));
 		verifyNoMoreInteractions(matchLineupRepository);
 		verify(inplayRedisService).markSeenAndEnqueue("1", "10");
@@ -150,7 +189,7 @@ class FootballInplayMatchDetailSynchronizerTest {
 
 		synchronizer.sync(SportCode.FOOTBALL, List.of(match));
 
-		verify(matchDetailService).updateInplayMatchDetail(any(MatchDetailSyncSnapshot.class));
+		verify(matchDetailService).updateViewMatchDetail(any(), any(MatchDetailSyncSnapshot.class));
 		verify(inplayRedisService).markSeenAndEnqueue("1", "10");
 
 	}
@@ -167,7 +206,7 @@ class FootballInplayMatchDetailSynchronizerTest {
 
 		synchronizer.sync(SportCode.FOOTBALL, List.of(match));
 
-		verify(matchDetailService).updateInplayMatchDetail(any(MatchDetailSyncSnapshot.class));
+		verify(matchDetailService).updateViewMatchDetail(any(), any(MatchDetailSyncSnapshot.class));
 		verify(inplayRedisService, never()).markSeenAndEnqueue(anyString(), anyString());
 	}
 
@@ -183,16 +222,16 @@ class FootballInplayMatchDetailSynchronizerTest {
 		given(normalizer.normalize(any(BetsFootballViewResponse.ViewResult.class)))
 			.willReturn(FootballDetail.empty());
 		doAnswer(invocation -> {
-			MatchDetailSyncSnapshot snapshot = invocation.getArgument(0);
+			MatchDetailSyncSnapshot snapshot = invocation.getArgument(1);
 			if (snapshot.matchId().equals(1L)) {
 				throw new RuntimeException("DB Deadlock");
 			}
-			return null;
-		}).when(matchDetailService).updateInplayMatchDetail(any(MatchDetailSyncSnapshot.class));
+			return true;
+		}).when(matchDetailService).updateViewMatchDetail(any(), any(MatchDetailSyncSnapshot.class));
 
 		synchronizer.sync(SportCode.FOOTBALL, List.of(firstMatch, secondMatch));
 
-		verify(matchDetailService, times(2)).updateInplayMatchDetail(any(MatchDetailSyncSnapshot.class));
+		verify(matchDetailService, times(2)).updateViewMatchDetail(any(), any(MatchDetailSyncSnapshot.class));
 	}
 
 	@Test
@@ -209,16 +248,38 @@ class FootballInplayMatchDetailSynchronizerTest {
 
 		synchronizer.sync(SportCode.FOOTBALL, List.of(firstMatch, secondMatch));
 
-		verify(matchDetailService).updateInplayMatchDetail(any(MatchDetailSyncSnapshot.class));
+		verify(matchDetailService).updateViewMatchDetail(any(), any(MatchDetailSyncSnapshot.class));
 	}
 
+    @Test
+    void 요청하지_않은_경기와_다른_종목_및_알_수_없는_상태를_건너뛴다() {
+        Match first = createMatch(1L, 10L, "api-1");
+        Match second = createMatch(2L, 10L, "api-2");
+        var invalidStatus = createViewResult("api-1", false);
+        invalidStatus.setTimeStatus("unknown");
+        var wrongSport = createViewResult("api-2", false);
+        wrongSport.setSportId("16");
+        given(sports.findByProviderAndApiSportId(DataOrigin.BETS, "16"))
+                .willReturn(Optional.of(SportExternalMapping.of(DataOrigin.BETS, "16", 20L)));
+        given(betsApiClient.getFootballEventView("api-1,api-2"))
+                .willReturn(createResponse(invalidStatus, wrongSport, createViewResult("api-3", false)));
+
+        synchronizer.sync(SportCode.FOOTBALL, List.of(first, second));
+
+        verifyNoInteractions(normalizer, matchDetailService, inplayRedisService);
+        verify(betsApiClient).getFootballEventView("api-1,api-2");
+        verifyNoMoreInteractions(betsApiClient);
+    }
+
 	private Match createMatch(Long id, Long sportId, String apiMatchId) {
-		return Match.builder()
+		Match match = Match.builder().dataOrigin(DataOrigin.BETS)
 			.id(id)
 			.sportId(sportId)
 			.apiMatchId(apiMatchId)
 			.statusCode(MatchStatus.IN_PLAY)
 			.build();
+        matchesById.put(id, match);
+        return match;
 	}
 
 	private List<Match> createMatches(int count) {

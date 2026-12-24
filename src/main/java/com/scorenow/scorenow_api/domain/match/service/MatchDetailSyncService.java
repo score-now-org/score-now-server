@@ -1,6 +1,14 @@
 package com.scorenow.scorenow_api.domain.match.service;
 
 import com.scorenow.scorenow_api.domain.match.entity.Match;
+import com.scorenow.scorenow_api.domain.match.entity.MatchStatus;
+import com.scorenow.scorenow_api.domain.match.document.MatchDetailDocument;
+import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballDetail;
+import com.scorenow.scorenow_api.domain.match.dto.MatchSyncLeagueTarget;
+import com.scorenow.scorenow_api.domain.match.dto.sync.MatchViewRequest;
+import com.scorenow.scorenow_api.domain.match.repository.MatchDetailRepository;
+import com.scorenow.scorenow_api.domain.match.service.sportdetail.result.FootballMatchResultResolver;
+import com.scorenow.scorenow_api.domain.match.entity.MatchResult;
 import com.scorenow.scorenow_api.domain.match.repository.jpa.MatchRepository;
 import com.scorenow.scorenow_api.domain.match.service.sportdetail.synchronizer.InplayMatchDetailSynchronizerRegistry;
 import com.scorenow.scorenow_api.domain.sport.model.SportCode;
@@ -9,52 +17,99 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Set;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
-import static com.scorenow.scorenow_api.domain.match.entity.MatchStatus.IN_PLAY;
+import static com.scorenow.scorenow_api.domain.common.enums.DataOrigin.BETS;
+import static com.scorenow.scorenow_api.domain.match.constant.MatchConstants.SEOUL_TIME_ZONE_ID;
+import static com.scorenow.scorenow_api.domain.match.constant.MatchConstants.MAX_GRACE_PERIOD_MINUTES;
+import static com.scorenow.scorenow_api.domain.match.entity.MatchStatus.*;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class MatchDetailSyncService {
 
+    private static final Set<MatchStatus> REVIEW_STATUSES = Set.of(NOT_STARTED, TO_BE_FIXED, INTERRUPTED, POSTPONED, ENDED);
+
     private final MatchRepository matchRepository;
-
     private final SportCodeResolver sportCodeResolver;
-
     private final InplayMatchDetailSynchronizerRegistry synchronizerRegistry;
+    private final MatchSyncLeagueTargetReader leagueTargetReader;
+    private final MatchDetailRepository detailRepository;
 
     public void syncInplayMatchDetails() {
-        // 진행중인 경기들을 조회한다. (단, 수동 경기의 경우 제외)
-        List<Match> inplayMatches = matchRepository.findByStatusCodeAndIsManualFalse(IN_PLAY);
+        sync(matchRepository.findByStatusCodeAndIsManualFalse(IN_PLAY));
+    }
 
-        if (inplayMatches.isEmpty()) {
-            log.info("현재 INPLAY 상태의 경기가 없습니다.");
+    public void syncRecentMatchResults() {
+        syncRecentMatchResults(Clock.systemUTC());
+    }
+
+    void syncRecentMatchResults(Clock clock) {
+        Instant now = clock.instant();
+        LocalDateTime from = now.atZone(ZoneOffset.UTC).toLocalDate().minusDays(1)
+                .atStartOfDay(ZoneOffset.UTC).withZoneSameInstant(SEOUL_TIME_ZONE_ID).toLocalDateTime();
+        LocalDateTime through = LocalDateTime.ofInstant(now, SEOUL_TIME_ZONE_ID);
+        LocalDateTime grace = through.minusMinutes(MAX_GRACE_PERIOD_MINUTES);
+
+        List<Long> leagues = leagueTargetReader.findEnabledLeagueTargets(BETS).stream()
+                .map(MatchSyncLeagueTarget::internalLeagueId).distinct().toList();
+        if (leagues.isEmpty()) {
             return;
         }
+        List<Match> matches = matchRepository.findViewReviewTargets(BETS, leagues, REVIEW_STATUSES, from, through);
+        sync(matches.stream().filter(match -> match.getStatusCode() != NOT_STARTED || !match.getStartAt().isAfter(grace)).toList());
+        reportExpiredMatches(leagues, from);
+    }
 
-        // "종목 별 Inplay 경기" 형태로 변환한다.
-        Map<SportCode, List<Match>> matchesBySportCode = groupingBySportCode(inplayMatches);
+    private void reportExpiredMatches(List<Long> leagues, LocalDateTime from) {
+        // 최근 하루 사이 재조회 기간을 벗어난 경기를 확인한다.
+        var expired = matchRepository.findViewReviewTargets(BETS, leagues, REVIEW_STATUSES, from.minusDays(1), from)
+                .stream().filter(match -> match.getStartAt().isBefore(from)).toList();
+        if (expired.isEmpty()) {
+            return;
+        }
+        var endedIds = expired.stream().filter(match -> match.getStatusCode() == ENDED).map(Match::getId).toList();
+        Map<Long, MatchDetailDocument> details = endedIds.isEmpty() ? Map.of() : detailRepository.findAllById(endedIds)
+                .stream().collect(Collectors.toMap(MatchDetailDocument::getId, document -> document));
+        FootballMatchResultResolver resolver = new FootballMatchResultResolver();
+        for (Match match : expired) {
+            MatchDetailDocument document = details.get(match.getId());
+            String reason = null;
+            if (match.getStatusCode() != ENDED) {
+                reason = "상태 미해결";
+            } else if (match.getHomeScore() == null || match.getAwayScore() == null || document == null
+                    || document.getSportDetail() == null) {
+                reason = "종료 총점 또는 상세 누락";
+            } else if (document.getSportDetail() instanceof FootballDetail
+                    && (!FootballMatchResultResolver.hasFinalRecord(match, document)
+                    || resolver.resolveResult(match, document) == MatchResult.UNKNOWN)) {
+                reason = "축구 종료 결과 미확정";
+            }
+            if (reason != null) {
+                log.warn("View 재조회 기간 경과. matchId={}, status={}, reason={}", match.getId(), match.getStatusCode(), reason);
+            }
+        }
+    }
 
-        // 각 종목 별로 API 호출 및 동기화 작업을 진행한다.
-        for (var entry : matchesBySportCode.entrySet()) {
+    private void sync(List<Match> matches) {
+        List<Match> targets = matches.stream().filter(MatchViewRequest::isEligible).toList();
+        for (var entry : groupingBySportCode(targets).entrySet()) {
             synchronizerRegistry.sync(entry.getKey(), entry.getValue());
         }
     }
 
-    /**
-     * "종목별 진행중 경기" 형태로 변환한다.
-     * 참고: 기존에는 List<Match> 를 Map<SportCode, List<Match>> 형식으로 변경했는데, 해당 방식은 변환하는 과정 속에서
-     * 순회할 때 마다, internal_sport_id 가 매핑된 sport_code 를 N 번 조회하게 된다. (불필요하게 너무 많이 조회하게 된다.)
-     * List<Match> → Map<InternalSportId, List<Match>> → Map<SportCode, List<Match>> 로 전환하면
-     * 최대 SportCode 수 만큼만 조회하면 되기 때문에 조회 횟수를 줄일 수 있다.
-     */
-    private Map<SportCode, List<Match>> groupingBySportCode(List<Match> inplayMatches) {
-        Map<Long, List<Match>> matchesBySportId = inplayMatches.stream()
+    private Map<SportCode, List<Match>> groupingBySportCode(List<Match> targets) {
+        Map<Long, List<Match>> matchesBySportId = targets.stream()
                 .collect(Collectors.groupingBy(Match::getSportId));
 
         Map<SportCode, List<Match>> matchesBySportCode = new EnumMap<>(SportCode.class);

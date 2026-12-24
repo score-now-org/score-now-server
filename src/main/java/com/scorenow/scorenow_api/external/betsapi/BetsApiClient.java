@@ -60,20 +60,6 @@ public class BetsApiClient {
 	}
 
 	/**
-	 * 종료 경기 조회
-	 */
-	public BetsEventResponse getEndedEvents(String apiSportId, String apiLeagueId, String day) {
-		String url = buildUrl("/v3/events/ended")
-			.queryParam("sport_id", apiSportId)
-			.queryParamIfPresent("league_id", java.util.Optional.ofNullable(apiLeagueId))
-			.queryParamIfPresent("day", java.util.Optional.ofNullable(day))
-			.build().toUriString();
-
-		log.debug("BetsAPI 호출: {}", maskToken(url));
-		return restTemplate.getForObject(url, BetsEventResponse.class);
-	}
-
-	/**
 	 * 리그 목록 조회
 	 */
 	public BetsLeagueResponse getLeagues(String apiSportId, int page) {

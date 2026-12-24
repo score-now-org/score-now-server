@@ -1,12 +1,14 @@
 package com.scorenow.scorenow_api.domain.user.jwt;
 
 import com.scorenow.scorenow_api.domain.user.repository.RefreshTokenRepository;
+import com.scorenow.scorenow_api.domain.user.repository.UserFcmTokenRepository;
 import com.scorenow.scorenow_api.domain.user.service.UserReferenceService;
 import com.scorenow.scorenow_api.global.exception.BusinessException;
 import com.scorenow.scorenow_api.global.exception.ErrorCode;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @RequiredArgsConstructor
@@ -14,6 +16,7 @@ public class TokenService {
     private final JwtProvider jwtProvider;
     private final RefreshTokenRepository refreshTokenRepository;
     private final UserReferenceService userReferenceService;
+    private final UserFcmTokenRepository fcmTokens;
 
     // 로그인시 호출
     public TokenPair createToken(Long userId) {
@@ -55,7 +58,9 @@ public class TokenService {
     }
 
     // 로그아웃 시 호출
+    @Transactional
     public String logout(Long id) {
+        fcmTokens.unregisterAll(id);
         refreshTokenRepository.delete(id);
         return "로그아웃 되었습니다.";
     }

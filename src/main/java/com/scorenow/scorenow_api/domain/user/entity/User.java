@@ -3,6 +3,8 @@ package com.scorenow.scorenow_api.domain.user.entity;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
+import org.hibernate.annotations.DynamicUpdate;
+
 import com.scorenow.scorenow_api.domain.user.enums.UserStatus;
 import com.scorenow.scorenow_api.global.entity.BaseEntity;
 import com.scorenow.scorenow_api.global.exception.BusinessException;
@@ -13,6 +15,7 @@ import lombok.*;
 import lombok.experimental.SuperBuilder;
 
 @Entity
+@DynamicUpdate
 @SuperBuilder
 @Getter
 @Setter
@@ -33,7 +36,10 @@ public class User extends BaseEntity {
 
     private String name; // 이름
     private String nickname; // 닉네임
+    @Column(length = 2048)
     private String profileImageUrl; // 프로필사진
+    @Column(length = 2048)
+    private String bannerImageUrl;
     private Integer warningCnt; // 경고횟수
     private String countryCode; // 국가
 

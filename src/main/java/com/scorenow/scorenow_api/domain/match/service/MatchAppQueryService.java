@@ -132,7 +132,7 @@ public class MatchAppQueryService {
                 .map(Match::getId)
                 .toList();
 
-        List<MatchAppLeagueGroupResponse> leagueGroupResponses = groupMatchesByLeague(targetDate, matches);
+        List<MatchAppLeagueGroupResponse> leagueGroupResponses = groupMatchesByLeague(matches);
 
         // Map<matchId, MatchAppLeagueGroupResponse> 생성 : matchId 로 해당 경기가 속한 리그 정보를 쉽게 찾기 위해
         Map<Long, MatchAppLeagueGroupResponse> leagueGroupByMatchId = new HashMap<>();
@@ -160,12 +160,7 @@ public class MatchAppQueryService {
             MatchAppItemResponse matchItem = matchItemByMatchId.get(matchId);
             MatchAppLeagueGroupResponse leagueGroup = leagueGroupByMatchId.get(matchId);
 
-            MatchAppFeaturedItemResponse featuredItem = MatchAppFeaturedItemResponse.builder()
-                    .leagueId(leagueGroup.getLeagueId())
-                    .leagueName(leagueGroup.getLeagueName())
-                    .leagueImageUrl(leagueGroup.getLeagueImageUrl())
-                    .match(matchItem)
-                    .build();
+            MatchAppFeaturedItemResponse featuredItem = withLeague(leagueGroup, matchItem);
 
             if (featuredMatch.getType() == FeaturedMatchType.PINNED) {
                 pinnedMatches.add(featuredItem);
@@ -238,7 +233,27 @@ public class MatchAppQueryService {
         return matches;
     }
 
-    private List<MatchAppLeagueGroupResponse> groupMatchesByLeague(LocalDate targetDate, List<Match> matches) {
+    /** 날짜가 다른 경기에도 앱 목록과 같은 정보를 제공하며 호출자가 정한 순서를 유지한다. */
+    public List<MatchAppFeaturedItemResponse> getSelectedMatchItems(List<Match> matches) {
+        Map<Long, MatchAppFeaturedItemResponse> items = new HashMap<>();
+        for (var league : groupMatchesByLeague(matches)) {
+            for (var item : league.getMatches()) {
+                items.put(item.getId(), withLeague(league, item));
+            }
+        }
+        return matches.stream().map(match -> items.get(match.getId())).toList();
+    }
+
+    private MatchAppFeaturedItemResponse withLeague(MatchAppLeagueGroupResponse league, MatchAppItemResponse item) {
+        return MatchAppFeaturedItemResponse.builder()
+                .leagueId(league.getLeagueId())
+                .leagueName(league.getLeagueName())
+                .leagueImageUrl(league.getLeagueImageUrl())
+                .match(item)
+                .build();
+    }
+
+    private List<MatchAppLeagueGroupResponse> groupMatchesByLeague(List<Match> matches) {
         if (matches.isEmpty()) {
             return List.of();
         }
@@ -263,20 +278,20 @@ public class MatchAppQueryService {
 
         // 조회 정렬 순서를 유지하면서 리그별 경기 목록으로 그룹핑
         Map<Long, List<Match>> matchesByLeague = new LinkedHashMap<>();
-        Map<Long, Set<Long>> teamIdsByLeague = new LinkedHashMap<>();
+        Map<LocalDate, Map<Long, Set<Long>>> teamsByDate = new LinkedHashMap<>();
 
         for (Match match : matches) {
             matchesByLeague.computeIfAbsent(match.getLeagueId(), newLeagueId -> new ArrayList<>())
                     .add(match);
 
-            Set<Long> teamIds = teamIdsByLeague.computeIfAbsent(match.getLeagueId(), newLeagueId -> new HashSet<>());
+            Set<Long> teamIds = teamsByDate.computeIfAbsent(match.getStartAt().toLocalDate(), date -> new LinkedHashMap<>())
+                    .computeIfAbsent(match.getLeagueId(), leagueId -> new HashSet<>());
             teamIds.add(match.getHomeId());
             teamIds.add(match.getAwayId());
         }
 
-        Map<LeagueTeamKey, List<TeamStandingSummary>> teamStandings = teamStandingLookupService.getTeamStandings(
-                teamIdsByLeague,
-                targetDate);
+        // 날짜에 따라 같은 리그의 시즌이 달라질 수 있다.
+        var standingsByDate = teamStandingLookupService.getTeamStandingsByDate(teamsByDate);
 
         // 리그 정보를 최상위로 두고, 각 리그 하위에 경기 목록을 반환
         return matchesByLeague.values().stream()
@@ -284,6 +299,7 @@ public class MatchAppQueryService {
                     List<MatchAppItemResponse> appMatches = leagueMatches.stream()
                             .map(match -> {
                                 MatchDetailDocument matchDetail = matchDetailById.get(match.getId());
+                                var teamStandings = standingsByDate.getOrDefault(match.getStartAt().toLocalDate(), Map.of());
 
                                 return MatchAppItemResponse.from(
                                         match,

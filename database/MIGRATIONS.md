@@ -6,6 +6,8 @@
 
 ## 기능별 변경
 
+- `FavoriteMatchMigrations`의 `V20261216_02__FavoriteMatches`가 `user_favorite_matches`를 생성한다. 회원과 경기 조합은 유일하며 목록 조회와 알림 수신자 조회를 위한 인덱스를 둔다. 회원이나 경기를 물리 삭제하면 해당 등록 내역도 삭제한다.
+- `UserContentMigrations`의 `V20261216_01__UserContent`가 사용자 차단용 `user_blocks`와 기기별 `user_fcm_tokens`를 만들고, `users`에 배너 URL을 추가하며 기존 프로필 URL의 길이를 2,048자로 확장한다. `forbidden_words`가 비어 있을 때만 기본 금칙어 9개를 넣는다. 기존 관리자 규칙은 그대로 유지한다.
 - 문의·회원·채팅·금칙어·버전·도움말·공지·뉴스·약관 마이그레이션은 `AdminFeatureMigrations`에 준비돼 있다. 각 기능의 대표 클래스가 배포된 경우에만 해당 마이그레이션을 등록하므로, 아직 없는 기능의 스키마를 미리 바꾸지 않는다.
 - 기간별 회원 정지는 `users.ban_expires_at`과 제재 이력의 `duration`을 자동 추가한다. 종료 시각은 UTC로 저장하며 기존 무기한 정지는 유지한다.
 - 소셜 계정은 `users(provider, social_id)`에 유일 인덱스를 추가한다. 기존에 중복된 계정이 있으면 데이터를 변경하지 않고 마이그레이션을 중단하므로 배포 전에 중복 여부를 확인한다.

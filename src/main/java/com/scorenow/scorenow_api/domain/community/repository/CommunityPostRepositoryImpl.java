@@ -1,6 +1,7 @@
 package com.scorenow.scorenow_api.domain.community.repository;
 
 import static com.scorenow.scorenow_api.domain.community.entity.QCommunityPost.communityPost;
+import static com.scorenow.scorenow_api.domain.user.entity.QUserBlock.userBlock;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -10,6 +11,7 @@ import org.springframework.stereotype.Repository;
 import com.querydsl.core.types.OrderSpecifier;
 import com.querydsl.core.types.dsl.BooleanExpression;
 import com.querydsl.core.types.dsl.NumberExpression;
+import com.querydsl.jpa.JPAExpressions;
 import com.querydsl.jpa.impl.JPAQueryFactory;
 import com.scorenow.scorenow_api.domain.community.entity.CommunityBoardType;
 import com.scorenow.scorenow_api.domain.community.entity.CommunityCategory;
@@ -26,7 +28,7 @@ public class CommunityPostRepositoryImpl implements CommunityPostRepositoryCusto
 	private final JPAQueryFactory queryFactory;
 
 	@Override
-	public List<CommunityPost> searchActivePosts(CommunityBoardType boardType, CommunityPostSort sort, Long cursor,
+	public List<CommunityPost> searchActivePosts(Long viewerId, CommunityBoardType boardType, CommunityPostSort sort, Long cursor,
 		Long cursorLikeCount, int limit) {
 		if (sort == CommunityPostSort.RECOMMENDED && cursor != null && cursorLikeCount == null) {
 			cursorLikeCount = queryFactory.select(communityPost.likeCount)
@@ -43,6 +45,7 @@ public class CommunityPostRepositoryImpl implements CommunityPostRepositoryCusto
 			.leftJoin(communityPost.author).fetchJoin()
 			.where(
 				active(),
+				visibleTo(viewerId),
 				categoryEq(boardType),
 				postCursorLt(sort, cursor, cursorLikeCount)
 			)
@@ -67,17 +70,24 @@ public class CommunityPostRepositoryImpl implements CommunityPostRepositoryCusto
 	}
 
 	@Override
-	public List<CommunityPost> findPopularCandidates(LocalDateTime since, int limit) {
+	public List<CommunityPost> findPopularCandidates(Long viewerId, LocalDateTime since, int limit) {
 		return queryFactory
 			.selectFrom(communityPost)
 			.leftJoin(communityPost.author).fetchJoin()
 			.where(
 				active(),
+				visibleTo(viewerId),
 				communityPost.createdAt.goe(since)
 			)
 			.orderBy(popularCandidateOrder())
 			.limit(limit)
 			.fetch();
+	}
+
+	private BooleanExpression visibleTo(Long viewerId) {
+		return viewerId == null ? null : JPAExpressions.selectOne().from(userBlock)
+			.where(userBlock.blocker.id.eq(viewerId), userBlock.blocked.id.eq(communityPost.author.id))
+			.notExists();
 	}
 
 	private BooleanExpression active() {

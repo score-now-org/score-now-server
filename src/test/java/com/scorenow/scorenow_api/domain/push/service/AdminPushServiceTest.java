@@ -9,6 +9,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -197,7 +198,9 @@ class AdminPushServiceTest {
 		assertThat(result).isEqualTo("message-id");
 
 		verify(matchRepository).existsById(100L);
-		verify(firebaseMessaging).send(any(Message.class));
+		ArgumentCaptor<Message> sent = ArgumentCaptor.forClass(Message.class);
+		verify(firebaseMessaging).send(sent.capture());
+		assertThat(sent.getValue()).extracting("topic").isEqualTo("ios");
 
 		verify(pushSendHistoryRepository, times(2))
 			.save(any(PushSendHistory.class));

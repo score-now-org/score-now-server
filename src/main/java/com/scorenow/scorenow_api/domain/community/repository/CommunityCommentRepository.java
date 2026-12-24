@@ -18,32 +18,25 @@ public interface CommunityCommentRepository extends JpaRepository<CommunityComme
 	Optional<CommunityComment> findByIdAndStatus(Long id, CommunityCommentStatus status);
 
 	@EntityGraph(attributePaths = "author")
-	List<CommunityComment> findByPost_IdAndStatusOrderByIdDesc(Long postId, CommunityCommentStatus status,
-		Pageable pageable);
-
-	@EntityGraph(attributePaths = "author")
-	List<CommunityComment> findByPost_IdAndStatusAndIdLessThanOrderByIdDesc(Long postId,
-		CommunityCommentStatus status, Long cursor, Pageable pageable);
+	@Query("""
+		select c from CommunityComment c
+		where c.post.id = :postId and c.status = :status and (:cursor is null or c.id < :cursor)
+			and (:viewerId is null or not exists (select 1 from UserBlock b where b.blocker.id = :viewerId and b.blocked = c.author))
+		order by c.id desc
+		""")
+	List<CommunityComment> findLatestComments(Long postId, CommunityCommentStatus status, Long viewerId,
+		Long cursor, Pageable pageable);
 
 	@EntityGraph(attributePaths = "author")
 	@Query("""
 		select c from CommunityComment c
 		where c.post.id = :postId and c.status = :status
+			and (:viewerId is null or not exists (select 1 from UserBlock b where b.blocker.id = :viewerId and b.blocked = c.author))
+			and (:commentId is null or c.likeCount < :likeCount or (c.likeCount = :likeCount and c.id < :commentId))
 		order by c.likeCount desc, c.id desc
 		""")
-	List<CommunityComment> findRecommendedComments(@Param("postId") Long postId,
-		@Param("status") CommunityCommentStatus status, Pageable pageable);
-
-	@EntityGraph(attributePaths = "author")
-	@Query("""
-		select c from CommunityComment c
-		where c.post.id = :postId and c.status = :status
-		and (c.likeCount < :likeCount or (c.likeCount = :likeCount and c.id < :commentId))
-		order by c.likeCount desc, c.id desc
-		""")
-	List<CommunityComment> findRecommendedCommentsAfter(@Param("postId") Long postId,
-		@Param("status") CommunityCommentStatus status, @Param("likeCount") long likeCount,
-		@Param("commentId") long commentId, Pageable pageable);
+	List<CommunityComment> findRecommendedComments(Long postId, CommunityCommentStatus status, Long viewerId,
+		Long likeCount, Long commentId, Pageable pageable);
 
 	@Query("""
 		select c.likeCount from CommunityComment c

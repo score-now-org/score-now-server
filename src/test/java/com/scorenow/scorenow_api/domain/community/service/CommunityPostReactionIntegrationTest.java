@@ -155,12 +155,12 @@ class CommunityPostReactionIntegrationTest {
 	void allPostListsExposeLikeCount() throws Exception {
 		assertReaction(CommunityReactionType.LIKE, CommunityReactionType.LIKE);
 		List<List<CommunityPostListResponse>> lists = List.of(
-			queryService.getPosts(CommunityBoardType.ALL, CommunityPostSort.LATEST, null, null, 20).getPosts(),
-			queryService.getPosts(CommunityBoardType.SOCCER, CommunityPostSort.RECOMMENDED, null, null, 20).getPosts(),
-			queryService.getPosts(CommunityBoardType.POPULAR, CommunityPostSort.RECOMMENDED, null, null, 20).getPosts(),
+			queryService.getPosts(null, CommunityBoardType.ALL, CommunityPostSort.LATEST, null, null, 20).getPosts(),
+			queryService.getPosts(null, CommunityBoardType.SOCCER, CommunityPostSort.RECOMMENDED, null, null, 20).getPosts(),
+			queryService.getPosts(null, CommunityBoardType.POPULAR, CommunityPostSort.RECOMMENDED, null, null, 20).getPosts(),
 			queryService.getMyPosts(userId, null, 20).getPosts(),
-			queryService.getPopularRollingPosts(5),
-			queryService.getPopularTopPosts(3)
+			queryService.getPopularRollingPosts(null, 5),
+			queryService.getPopularTopPosts(null, 3)
 		);
 		ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
 		for (List<CommunityPostListResponse> posts : lists) {
