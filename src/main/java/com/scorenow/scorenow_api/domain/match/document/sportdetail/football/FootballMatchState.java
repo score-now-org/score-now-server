@@ -16,7 +16,7 @@ public final class FootballMatchState {
         FootballResultRecord previous = detail.getResultRecord();
         boolean shootOut = phase == FootballPhase.PENALTY_SHOOTOUT;
         boolean extraTime = isExtraTime(phase) || shootOut && hasExtraTime(detail);
-        boolean regulation = phase == FootballPhase.SECOND_HALF || phase == FootballPhase.EXTRA_TIME_WAITING
+        boolean regulation = phase == FootballPhase.EXTRA_TIME_WAITING
                 || extraTime || shootOut && previous != null && previous.regulationEnded();
 
         return detail.toBuilder()
@@ -53,6 +53,9 @@ public final class FootballMatchState {
     public static FootballDetail correctScore(FootballDetail detail, Integer oldHome, Integer oldAway,
                                                 Integer home, Integer away) {
         FootballResultRecord record = readFinal(detail, oldHome, oldAway);
+        if (record.total() != null && record.total().score().matches(home, away)) {
+            return detail;
+        }
         return finish(detail, record.extraTimePlayed(), record.shootOutPlayed(), record.regulationEnded(),
                 administratorTotal(home, away), record.finalShootOut());
     }

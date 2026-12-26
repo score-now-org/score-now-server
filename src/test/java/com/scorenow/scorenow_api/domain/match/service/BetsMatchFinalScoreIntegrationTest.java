@@ -24,6 +24,7 @@ import com.scorenow.scorenow_api.domain.match.service.statusdisplay.baseball.Bas
 import com.scorenow.scorenow_api.domain.match.service.displaytext.football.FootballClockDisplayTextResolver;
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballFinishType;
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballResultRecord;
+import com.scorenow.scorenow_api.domain.match.dto.request.FootballPhaseTransitionRequest;
 import com.scorenow.scorenow_api.domain.match.dto.request.MatchScoreUpdateRequest;
 import com.scorenow.scorenow_api.domain.match.dto.sync.MatchViewRequest;
 import com.scorenow.scorenow_api.external.betsapi.dto.BetsFootballViewResponse;
@@ -266,6 +267,38 @@ class BetsMatchFinalScoreIntegrationTest {
         assertResult(match, 2, 1, FootballFinishType.EXTRA_TIME, MatchResult.HOME_WIN, "연장 홈승", null, null);
     }
 
+    @ParameterizedTest
+    @CsvSource({"EXTRA_TIME, DRAW, , ", "PENALTY_SHOOTOUT, HOME_WIN, 5, 4"})
+    void 관리자가_표시_점수와_같은_연장_총점을_확정하면_기존_기록으로_판정하고_점수_이벤트는_보내지_않는다(
+            FootballFinishType finishType, MatchResult result, Integer shootHome, Integer shootAway) throws Exception {
+        Match match = insertMatch(MatchStatus.IN_PLAY);
+        givenFootballDetail(match.getId(), null);
+        given(sportCodeResolver.resolveByInternalSportId(match.getSportId())).willReturn(SportCode.FOOTBALL);
+        apply(match, """
+                {"time_status":"3","scores":{"2":{"home":"1","away":"1"}}}
+                """);
+        apply(match, shootHome == null ? """
+                {"time_status":"3","timer":{"md":3}}
+                """ : """
+                {"time_status":"3","timer":{"md":3},"scores":{"4":{"home":"5","away":"4"}}}
+                """);
+        new TransactionTemplate(transactionManager).executeWithoutResult(tx ->
+                matchRepository.findByIdForUpdate(match.getId()).orElseThrow().updateIsManual(true));
+        assertResult(match, 1, 1, null, MatchResult.UNKNOWN, "종료", null, null);
+        clearInvocations(eventPublisher, detailRepository);
+
+        var request = new ObjectMapper().readValue("""
+                {"homeScore":1,"awayScore":1}
+                """, MatchScoreUpdateRequest.class);
+        footballAdmin.updateMatchScore(match.getId(), request);
+        assertResult(match, 1, 1, finishType, result, "무승부", shootHome, shootAway);
+        assertThat(footballAdmin.getFootballMatchDetail(match.getId()).getResult()).isEqualTo(result);
+
+        footballAdmin.updateMatchScore(match.getId(), request);
+        verify(detailRepository, times(1)).upsertMatchDetail(any());
+        verifyNoInteractions(eventPublisher);
+    }
+
     @Test
     void 요약으로_확정한_총점은_구간_점수로만_자동_정정한다() throws Exception {
         Match match = insertMatch(MatchStatus.IN_PLAY);
@@ -284,6 +317,27 @@ class BetsMatchFinalScoreIntegrationTest {
                 {"time_status":"3","scores":{"2":{"home":"1","away":"1"}}}
                 """);
         assertResult(match, 1, 1, FootballFinishType.REGULATION, MatchResult.DRAW, "무승부", null, null);
+    }
+
+    @Test
+    void 수동으로_후반을_시작한_뒤_자동으로_복귀해도_요약_점수만으로_결과를_확정하지_않는다() throws Exception {
+        Match match = insertMatch(MatchStatus.IN_PLAY);
+        givenFootballDetail(match.getId(), null);
+        given(sportCodeResolver.resolveByInternalSportId(match.getSportId())).willReturn(SportCode.FOOTBALL);
+        var transaction = new TransactionTemplate(transactionManager);
+        transaction.executeWithoutResult(tx ->
+                matchRepository.findByIdForUpdate(match.getId()).orElseThrow().updateIsManual(true));
+        footballAdmin.updatePhase(match.getId(), new ObjectMapper().readValue("""
+                {"footballPhase":"SECOND_HALF"}
+                """, FootballPhaseTransitionRequest.class));
+        transaction.executeWithoutResult(tx ->
+                matchRepository.findByIdForUpdate(match.getId()).orElseThrow().updateIsManual(false));
+
+        apply(match, """
+                {"time_status":"3","ss":"3-4"}
+                """);
+
+        assertResult(match, 2, 1, null, MatchResult.UNKNOWN, "종료", null, null);
     }
 
     @Test

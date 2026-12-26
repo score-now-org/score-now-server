@@ -110,28 +110,27 @@ public class FootballAdminMatchDetailService {
 
         Match match = lockMatch(matchId);
         validateFootballSport(match);
-        Integer oldHome = match.getHomeScore();
-        Integer oldAway = match.getAwayScore();
+        Integer home = request.getHomeScore();
+        Integer away = request.getAwayScore();
 
-        boolean scoreChanged = !Objects.equals(match.getHomeScore(), request.getHomeScore())
-                || !Objects.equals(match.getAwayScore(), request.getAwayScore());
+        // 표시 점수가 같아도 종료 경기의 최종 총점은 미확정일 수 있다.
+        if (match.getStatusCode() == MatchStatus.ENDED) {
+            MatchDetailDocument document = findFootballMatchDetailDocumentByMatchId(matchId);
+            FootballDetail current = resolveFootballDetail(document.getSportDetail());
+            FootballDetail corrected = FootballMatchState.correctScore(current,
+                    match.getHomeScore(), match.getAwayScore(), home, away);
+            if (corrected != current) {
+                matchDetailRepository.upsertMatchDetail(document.withSportDetail(corrected));
+            }
+        }
 
-        if (!scoreChanged) {
+        if (Objects.equals(match.getHomeScore(), home) && Objects.equals(match.getAwayScore(), away)) {
             return;
         }
 
-        match.updateHomeScore(request.getHomeScore());
-        match.updateAwayScore(request.getAwayScore());
-
-        if (match.getStatusCode() == MatchStatus.ENDED) {
-            MatchDetailDocument document = findFootballMatchDetailDocumentByMatchId(matchId);
-            FootballDetail detail = FootballMatchState.correctScore(resolveFootballDetail(document.getSportDetail()),
-                    oldHome, oldAway, request.getHomeScore(), request.getAwayScore());
-            matchDetailRepository.upsertMatchDetail(document.withSportDetail(detail));
-        }
-
-        MatchDetailService.afterCommit(() ->
-                eventPublisher.publishScoreChanged(matchId, request.getHomeScore(), request.getAwayScore()));
+        match.updateHomeScore(home);
+        match.updateAwayScore(away);
+        MatchDetailService.afterCommit(() -> eventPublisher.publishScoreChanged(matchId, home, away));
     }
 
     /**
