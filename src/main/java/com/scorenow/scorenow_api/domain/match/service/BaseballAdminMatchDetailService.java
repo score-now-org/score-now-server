@@ -14,6 +14,7 @@ import com.scorenow.scorenow_api.domain.match.repository.BaseballMatchDetailRepo
 import com.scorenow.scorenow_api.domain.match.repository.MatchDetailRepository;
 import com.scorenow.scorenow_api.domain.match.repository.jpa.MatchRepository;
 import com.scorenow.scorenow_api.domain.match.service.sportdetail.processor.SportDetailEventProcessorRegistry;
+import com.scorenow.scorenow_api.domain.match.service.sportdetail.result.BaseballMatchResultResolver;
 import com.scorenow.scorenow_api.domain.match.service.statusdisplay.MatchStatusDisplayResolver;
 import com.scorenow.scorenow_api.domain.sport.model.SportCode;
 import com.scorenow.scorenow_api.domain.sport.service.SportCodeResolver;
@@ -60,6 +61,7 @@ public class BaseballAdminMatchDetailService {
                 .startAt(match.getStartAt())
                 .statusCode(match.getStatusCode().name())
                 .statusName(match.getStatusCode().getDescription())
+                .result(BaseballMatchResultResolver.resolve(match, matchDetailDocument))
                 .homeScore(match.getHomeScore())
                 .awayScore(match.getAwayScore())
                 .currentCommentary(matchDetailDocument.getCurrentCommentary())
@@ -73,7 +75,7 @@ public class BaseballAdminMatchDetailService {
      */
     @Transactional
     public void updateMatchScheduledStartAt(Long matchId, MatchScheduledStartAtUpdateRequest request) {
-        Match match = findBaseballMatchByMatchId(matchId);
+        Match match = lockBaseballMatch(matchId);
         matchScheduledStartAtUpdater.update(match, request.getStartAt());
     }
 
@@ -82,17 +84,35 @@ public class BaseballAdminMatchDetailService {
      */
     @Transactional
     public void updateMatchStatus(Long matchId, MatchStatusUpdateRequest request) {
-        Match match = findBaseballMatchByMatchId(matchId);
+        Match match = lockBaseballMatch(matchId);
         MatchDetailDocument matchDetailDocument = findMatchDetailDocumentByMatchId(matchId);
 
-        updateMatchStatusAndPublishEvent(match, matchDetailDocument, request.getStatus());
+        MatchStatus next = request.getStatus();
+        if (match.getStatusCode() == next) {
+            return;
+        }
+        if (next == MatchStatus.ENDED) {
+            BaseballDetail before = resolveBaseballDetail(matchDetailDocument.getSportDetail());
+            BaseballDetail finished = BaseballMatchState.applyInnings(before, null, true, false);
+            if (finished != before) {
+                matchDetailRepository.updateBaseballInningState(matchDetailDocument, finished);
+            }
+            if (BaseballMatchState.applyCalculatedScore(match, finished)) {
+                Integer home = match.getHomeScore();
+                Integer away = match.getAwayScore();
+                MatchDetailService.afterCommit(() -> eventPublisher.publishScoreChanged(matchId, home, away));
+            }
+            matchDetailDocument = matchDetailDocument.withSportDetail(finished);
+        }
+        updateMatchStatusAndPublishEvent(match, matchDetailDocument, next);
     }
 
     /**
      * 현재 이닝 수정
      */
+    @Transactional
     public void updateCurrentHalfInning(Long matchId, BaseballHalfInning halfInning) {
-        findBaseballMatchByMatchId(matchId);
+        lockBaseballMatch(matchId);
 
         MatchDetailDocument matchDetailDocument = findMatchDetailDocumentByMatchId(matchId);
         BaseballDetail baseballDetail = resolveBaseballDetail(matchDetailDocument.getSportDetail());
@@ -115,38 +135,35 @@ public class BaseballAdminMatchDetailService {
      */
     @Transactional
     public void updateInningScores(Long matchId, BaseballInningScores scores) {
-        Match match = findBaseballMatchByMatchId(matchId);
+        Match match = lockBaseballMatch(matchId);
         MatchDetailDocument matchDetailDocument = findMatchDetailDocumentByMatchId(matchId);
         BaseballDetail baseballDetail = resolveBaseballDetail(matchDetailDocument.getSportDetail());
 
-        int totalHomeScore = scores.totalHomeScore();
-        int totalAwayScore = scores.totalAwayScore();
-
-        boolean scoreChanged =
-                !Objects.equals(match.getHomeScore(), totalHomeScore)
-                        || !Objects.equals(match.getAwayScore(), totalAwayScore);
-
-        if (scoreChanged) {
-            match.updateHomeScore(totalHomeScore);
-            match.updateAwayScore(totalAwayScore);
-
-            eventPublisher.publishScoreChanged(matchId, totalHomeScore, totalAwayScore);
+        BaseballDetail updated = BaseballMatchState.applyInnings(baseballDetail, scores, false, false);
+        boolean scoreChanged = BaseballMatchState.applyCalculatedScore(match, updated);
+        if (updated != baseballDetail) {
+            matchDetailRepository.updateBaseballInningState(matchDetailDocument, updated);
         }
 
-        // MatchDetailDocument.baseballDetail 의 야구 이닝별 점수 수정 (아예 교체하는 방식으로 하면 될 듯)
-        BaseballDetail newBaseballDetail = baseballDetail.withInningScores(scores);
-        MatchDetailDocument newMatchDetailDocument = matchDetailDocument.withSportDetail(newBaseballDetail);
-
-        baseballMatchDetailRepository.updateInningScores(matchId, newBaseballDetail.getInningScores());
-
-        eventProcessorRegistry.process(matchDetailDocument, newMatchDetailDocument);
+        Integer home = match.getHomeScore();
+        Integer away = match.getAwayScore();
+        MatchDetailDocument newDocument = matchDetailDocument.withSportDetail(updated);
+        MatchDetailService.afterCommit(() -> {
+            if (scoreChanged) {
+                eventPublisher.publishScoreChanged(matchId, home, away);
+            }
+            if (updated != baseballDetail) {
+                eventProcessorRegistry.process(matchDetailDocument, newDocument);
+            }
+        });
     }
 
     /**
      * 스텟 수정 (H E B)
      */
+    @Transactional
     public void updateBaseballStats(Long matchId, BaseballStats homeStats, BaseballStats awayStats) {
-        findBaseballMatchByMatchId(matchId);
+        lockBaseballMatch(matchId);
 
         MatchDetailDocument matchDetailDocument = findMatchDetailDocumentByMatchId(matchId);
         BaseballDetail baseballDetail = resolveBaseballDetail(matchDetailDocument.getSportDetail());
@@ -159,8 +176,9 @@ public class BaseballAdminMatchDetailService {
     /**
      * 볼 / 아웃 카운트 수정
      */
+    @Transactional
     public void updateBaseballCount(Long matchId, BaseballCount count) {
-        findBaseballMatchByMatchId(matchId);
+        lockBaseballMatch(matchId);
 
         MatchDetailDocument matchDetailDocument = findMatchDetailDocumentByMatchId(matchId);
         BaseballDetail baseballDetail = resolveBaseballDetail(matchDetailDocument.getSportDetail());
@@ -176,8 +194,9 @@ public class BaseballAdminMatchDetailService {
     /**
      * 베이스별 정보 수정
      */
+    @Transactional
     public void updateBaseStates(Long matchId, BaseballBaseStates baseStates) {
-        findBaseballMatchByMatchId(matchId);
+        lockBaseballMatch(matchId);
 
         MatchDetailDocument matchDetailDocument = findMatchDetailDocumentByMatchId(matchId);
         BaseballDetail baseballDetail = resolveBaseballDetail(matchDetailDocument.getSportDetail());
@@ -194,8 +213,9 @@ public class BaseballAdminMatchDetailService {
      * 현재 투수 정보 수정
      * TODO: 추후 선수 데이터와 직접 연동 해야 함.
      */
+    @Transactional
     public void updatePitcher(Long matchId, String pitcher) {
-        findBaseballMatchByMatchId(matchId);
+        lockBaseballMatch(matchId);
 
         MatchDetailDocument matchDetailDocument = findMatchDetailDocumentByMatchId(matchId);
         BaseballDetail baseballDetail = resolveBaseballDetail(matchDetailDocument.getSportDetail());
@@ -212,8 +232,9 @@ public class BaseballAdminMatchDetailService {
      * 현재 타자 정보 수정
      * TODO: 추후 선수 데이터와 직접 연동 해야 함.
      */
+    @Transactional
     public void updateBatter(Long matchId, String batter) {
-        findBaseballMatchByMatchId(matchId);
+        lockBaseballMatch(matchId);
 
         MatchDetailDocument matchDetailDocument = findMatchDetailDocumentByMatchId(matchId);
         BaseballDetail baseballDetail = resolveBaseballDetail(matchDetailDocument.getSportDetail());
@@ -230,8 +251,9 @@ public class BaseballAdminMatchDetailService {
     /**
      * 주자, 투수정보, 볼/아웃 카운트, HEB 정보 제공 ON OFF
      */
+    @Transactional
     public void updateDetailedBroadcastEnabled(Long matchId, boolean isEnabled) {
-        findBaseballMatchByMatchId(matchId);
+        lockBaseballMatch(matchId);
 
         MatchDetailDocument matchDetailDocument = findMatchDetailDocumentByMatchId(matchId);
         BaseballDetail baseballDetail = resolveBaseballDetail(matchDetailDocument.getSportDetail());
@@ -243,8 +265,15 @@ public class BaseballAdminMatchDetailService {
     }
 
     private Match findBaseballMatchByMatchId(Long matchId) {
-        Match match = findMatchByMatchId(matchId);
+        return requireBaseball(findMatchByMatchId(matchId));
+    }
 
+    private Match lockBaseballMatch(Long matchId) {
+        return requireBaseball(matchRepository.findByIdForUpdate(matchId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.MATCH_NOT_FOUND)));
+    }
+
+    private Match requireBaseball(Match match) {
         SportCode sportCode = sportCodeResolver.resolveByInternalSportId(match.getSportId());
 
         if (sportCode != SportCode.BASEBALL) {
@@ -272,7 +301,8 @@ public class BaseballAdminMatchDetailService {
         match.updateStatus(newStatus);
 
         MatchStatusDisplayResponse matchStatusDisplayResponse = matchStatusDisplayResolver.resolve(match, matchDetailDocument);
-        eventPublisher.publishMatchStatusChanged(match.getId(), newStatus, matchStatusDisplayResponse.getDisplayText());
+        MatchDetailService.afterCommit(() ->
+                eventPublisher.publishMatchStatusChanged(match.getId(), newStatus, matchStatusDisplayResponse.getDisplayText()));
     }
 
     private BaseballDetail resolveBaseballDetail(SportDetail sportDetail) {

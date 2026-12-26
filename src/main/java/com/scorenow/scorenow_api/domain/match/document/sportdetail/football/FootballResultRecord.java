@@ -12,9 +12,15 @@ public record FootballResultRecord(
         Total total,
         Score finalShootOut
 ) {
-    public enum Source { REGULATION_PERIOD, REGULATION_SUMMARY, EXTRA_TIME_PERIOD }
-
     public record Score(int home, int away) {
+        public static Score of(Integer home, Integer away) {
+            return home == null || away == null || home < 0 || away < 0 ? null : new Score(home, away);
+        }
+
+        public static Score from(FootballShootOutScore score) {
+            return score == null ? null : of(score.getHomeScore(), score.getAwayScore());
+        }
+
         public boolean isDraw() {
             return home == away;
         }
@@ -28,19 +34,16 @@ public record FootballResultRecord(
         }
     }
 
-    public record Total(Score score, Source source) {}
+    public record Total(Score score) {}
 
     public MatchResult resolveResult(Integer homeScore, Integer awayScore) {
         if (!ended || total == null || !total.score.matches(homeScore, awayScore)) {
             return MatchResult.UNKNOWN;
         }
-        if (!total.score.isDraw()) {
+        if (!shootOutPlayed) {
             return MatchResult.fromScore(homeScore, awayScore);
         }
-        if (!shootOutPlayed) {
-            return MatchResult.DRAW;
-        }
-        return finalShootOut == null
+        return !total.score.isDraw() || finalShootOut == null || finalShootOut.isDraw()
                 ? MatchResult.UNKNOWN
                 : MatchResult.fromScore(finalShootOut.home, finalShootOut.away);
     }

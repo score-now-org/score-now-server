@@ -3,6 +3,8 @@ package com.scorenow.scorenow_api.domain.match.service;
 import com.scorenow.scorenow_api.domain.league.repository.LeagueRepository;
 import com.scorenow.scorenow_api.domain.league.entity.League;
 import com.scorenow.scorenow_api.domain.common.enums.TeamDisplayOrder;
+import com.scorenow.scorenow_api.domain.common.enums.DataOrigin;
+import com.scorenow.scorenow_api.domain.match.entity.MatchStatus;
 import com.scorenow.scorenow_api.domain.match.dto.request.MatchCreateRequest;
 import com.scorenow.scorenow_api.domain.match.dto.request.MatchUpdateRequest;
 import com.scorenow.scorenow_api.domain.match.entity.Match;
@@ -28,6 +30,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
@@ -145,6 +148,42 @@ class AdminMatchServiceTest {
 
         then(matchScheduledStartAtUpdater).should(never())
                 .update(match, request.getStartAt());
+    }
+
+    @Test
+    void 직접_등록한_경기는_자동_관리로_전환할_수_없다() {
+        Match match = Match.builder().id(1L).dataOrigin(DataOrigin.MANUAL)
+                .isManual(true).homeScore(2).awayScore(1).statusCode(MatchStatus.IN_PLAY).build();
+        given(matchRepository.findByIdForUpdate(1L)).willReturn(Optional.of(match));
+        MatchUpdateRequest request = new MatchUpdateRequest();
+        request.setIsManual(false);
+
+        assertThatThrownBy(() -> adminMatchService.updateMatch(1L, request))
+                .isInstanceOf(BusinessException.class)
+                .hasMessage("수동 등록 경기는 자동 관리 경기로 전환할 수 없습니다.");
+        assertThat(match.isManual()).isTrue();
+        assertThat(match.getHomeScore()).isEqualTo(2);
+        assertThat(match.getStatusCode()).isEqualTo(MatchStatus.IN_PLAY);
+        then(matchDetailRepository).shouldHaveNoInteractions();
+        then(eventPublisher).shouldHaveNoInteractions();
+    }
+
+    @Test
+    void BETS_경기의_관리_방식만_전환하면_점수와_중계_기록을_보존한다() {
+        Match match = Match.builder().id(1L).dataOrigin(DataOrigin.BETS)
+                .homeScore(1).awayScore(1).statusCode(MatchStatus.IN_PLAY).build();
+        given(matchRepository.findByIdForUpdate(1L)).willReturn(Optional.of(match));
+        MatchUpdateRequest request = new MatchUpdateRequest();
+        request.setIsManual(true);
+
+        adminMatchService.updateMatch(1L, request);
+
+        assertThat(match.isManual()).isTrue();
+        assertThat(match.getStatusCode()).isEqualTo(MatchStatus.IN_PLAY);
+        assertThat(match.getHomeScore()).isEqualTo(1);
+        assertThat(match.getAwayScore()).isEqualTo(1);
+        then(matchDetailRepository).shouldHaveNoInteractions();
+        then(eventPublisher).shouldHaveNoInteractions();
     }
 
     @Test

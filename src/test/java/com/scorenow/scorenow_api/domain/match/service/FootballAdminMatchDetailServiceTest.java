@@ -18,6 +18,7 @@ import com.scorenow.scorenow_api.domain.match.service.displaytext.football.Footb
 import com.scorenow.scorenow_api.domain.match.service.sportdetail.processor.SportDetailEventProcessorRegistry;
 import com.scorenow.scorenow_api.domain.match.service.statusdisplay.MatchStatusDisplayResolver;
 import com.scorenow.scorenow_api.domain.sport.model.SportCode;
+import com.scorenow.scorenow_api.domain.sport.service.SportCodeResolver;
 import com.scorenow.scorenow_api.global.exception.BusinessException;
 import com.scorenow.scorenow_api.global.exception.ErrorCode;
 import org.junit.jupiter.api.Test;
@@ -54,6 +55,8 @@ class FootballAdminMatchDetailServiceTest {
     @Mock
     private MatchRepository matchRepository;
     @Mock
+    private SportCodeResolver sportCodeResolver;
+    @Mock
     private MatchDetailRepository matchDetailRepository;
     @Mock
     private FootballMatchDetailRepository footballMatchDetailRepository;
@@ -72,14 +75,16 @@ class FootballAdminMatchDetailServiceTest {
     void 양팀_점수가_모두_변경되어도_점수와_이벤트를_갱신한다() {
         Match match = Match.builder()
                 .id(MATCH_ID)
+                .sportId(1L)
                 .homeScore(0)
                 .awayScore(0)
                 .build();
         MatchScoreUpdateRequest request = new MatchScoreUpdateRequest();
         ReflectionTestUtils.setField(request, "homeScore", 2);
         ReflectionTestUtils.setField(request, "awayScore", 1);
-        given(matchRepository.findById(MATCH_ID)).willReturn(Optional.of(match));
+        given(matchRepository.findByIdForUpdate(MATCH_ID)).willReturn(Optional.of(match));
 
+        given(sportCodeResolver.resolveByInternalSportId(1L)).willReturn(SportCode.FOOTBALL);
         service.updateMatchScore(MATCH_ID, request);
 
         assertThat(match.getHomeScore()).isEqualTo(2);
@@ -91,14 +96,16 @@ class FootballAdminMatchDetailServiceTest {
     void 같은_점수면_이벤트를_발행하지_않는다() {
         Match match = Match.builder()
                 .id(MATCH_ID)
+                .sportId(1L)
                 .homeScore(2)
                 .awayScore(1)
                 .build();
         MatchScoreUpdateRequest request = new MatchScoreUpdateRequest();
         ReflectionTestUtils.setField(request, "homeScore", 2);
         ReflectionTestUtils.setField(request, "awayScore", 1);
-        given(matchRepository.findById(MATCH_ID)).willReturn(Optional.of(match));
+        given(matchRepository.findByIdForUpdate(MATCH_ID)).willReturn(Optional.of(match));
 
+        given(sportCodeResolver.resolveByInternalSportId(1L)).willReturn(SportCode.FOOTBALL);
         service.updateMatchScore(MATCH_ID, request);
 
         then(eventPublisher).should(never()).publishScoreChanged(MATCH_ID, 2, 1);
@@ -106,6 +113,7 @@ class FootballAdminMatchDetailServiceTest {
 
     @Test
     void 스탯은_sportDetail_전체가_아니라_스탯_경로만_수정한다() {
+        given(matchRepository.findByIdForUpdate(MATCH_ID)).willReturn(Optional.of(Match.builder().id(MATCH_ID).build()));
         FootballStatsUpdateRequest request = createStatsRequest();
         given(matchDetailRepository.findById(MATCH_ID)).willReturn(Optional.of(footballDocument(null)));
 
@@ -122,6 +130,7 @@ class FootballAdminMatchDetailServiceTest {
 
     @Test
     void 양팀_점유율이_모두_미입력이면_합계_검증을_생략한다() {
+        given(matchRepository.findByIdForUpdate(MATCH_ID)).willReturn(Optional.of(Match.builder().id(MATCH_ID).build()));
         FootballStatsUpdateRequest request = createStatsRequest();
         given(matchDetailRepository.findById(MATCH_ID)).willReturn(Optional.of(footballDocument(null)));
 
@@ -163,6 +172,7 @@ class FootballAdminMatchDetailServiceTest {
 
     @Test
     void 양팀_점유율_합계가_100이면_저장한다() {
+        given(matchRepository.findByIdForUpdate(MATCH_ID)).willReturn(Optional.of(Match.builder().id(MATCH_ID).build()));
         FootballStatsUpdateRequest request = createStatsRequest();
         ReflectionTestUtils.setField(request.getHomeStats(), "possession", 55);
         ReflectionTestUtils.setField(request.getAwayStats(), "possession", 45);
@@ -180,6 +190,7 @@ class FootballAdminMatchDetailServiceTest {
 
     @Test
     void Clock이_없으면_일시정지를_거절한다() {
+        given(matchRepository.findByIdForUpdate(MATCH_ID)).willReturn(Optional.of(Match.builder().id(MATCH_ID).build()));
         given(matchDetailRepository.findById(MATCH_ID)).willReturn(Optional.of(footballDocument(FootballDetail.empty())));
 
         assertThatThrownBy(() -> service.pauseClock(MATCH_ID))
@@ -190,6 +201,7 @@ class FootballAdminMatchDetailServiceTest {
 
     @Test
     void 일시정지는_현재까지_흐른_시간을_누적하고_Clock_경로만_수정한다() {
+        given(matchRepository.findByIdForUpdate(MATCH_ID)).willReturn(Optional.of(Match.builder().id(MATCH_ID).build()));
         FootballClock clock = FootballClock.builder()
                 .clockSyncedAt(Instant.now().minusSeconds(60))
                 .phaseElapsedSeconds(30)
@@ -212,6 +224,7 @@ class FootballAdminMatchDetailServiceTest {
 
     @Test
     void 시간_보정은_Clock을_저장한_뒤_보정된_값으로_이벤트를_발행한다() {
+        given(matchRepository.findByIdForUpdate(MATCH_ID)).willReturn(Optional.of(Match.builder().id(MATCH_ID).build()));
         Instant providerUpdatedAt = Instant.parse("2026-08-29T03:00:00Z");
 
         FootballClock currentClock = FootballClock.builder()
@@ -266,7 +279,7 @@ class FootballAdminMatchDetailServiceTest {
                 .clock(clock(FootballPhase.FIRST_HALF, true))
                 .build());
 
-        given(matchRepository.findById(MATCH_ID)).willReturn(Optional.of(match));
+        given(matchRepository.findByIdForUpdate(MATCH_ID)).willReturn(Optional.of(match));
         given(matchDetailRepository.findById(MATCH_ID)).willReturn(Optional.of(document));
 
 
@@ -289,7 +302,7 @@ class FootballAdminMatchDetailServiceTest {
                 .clock(clock(phase, false))
                 .build());
 
-        given(matchRepository.findById(MATCH_ID)).willReturn(Optional.of(Match.builder().build()));
+        given(matchRepository.findByIdForUpdate(MATCH_ID)).willReturn(Optional.of(Match.builder().build()));
         given(matchDetailRepository.findById(MATCH_ID)).willReturn(Optional.of(document));
 
         assertThatThrownBy(() -> service.resumeClock(MATCH_ID))
@@ -311,7 +324,7 @@ class FootballAdminMatchDetailServiceTest {
                 .statusCode(MatchStatus.ENDED)
                 .build();
         given(matchDetailRepository.findById(MATCH_ID)).willReturn(Optional.of(document));
-        given(matchRepository.findById(MATCH_ID)).willReturn(Optional.of(match));
+        given(matchRepository.findByIdForUpdate(MATCH_ID)).willReturn(Optional.of(match));
 
         assertThatThrownBy(() -> service.resumeClock(MATCH_ID))
                 .isInstanceOfSatisfying(BusinessException.class,
@@ -332,7 +345,7 @@ class FootballAdminMatchDetailServiceTest {
                 .statusCode(MatchStatus.IN_PLAY)
                 .build();
         given(matchDetailRepository.findById(MATCH_ID)).willReturn(Optional.of(document));
-        given(matchRepository.findById(MATCH_ID)).willReturn(Optional.of(match));
+        given(matchRepository.findByIdForUpdate(MATCH_ID)).willReturn(Optional.of(match));
 
         service.resumeClock(MATCH_ID);
 

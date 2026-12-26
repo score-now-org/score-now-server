@@ -2,6 +2,7 @@ package com.scorenow.scorenow_api.domain.match.repository;
 
 import com.scorenow.scorenow_api.domain.match.document.MatchDetailDocument;
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.SportDetail;
+import com.scorenow.scorenow_api.domain.match.document.sportdetail.baseball.BaseballDetail;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.*;
@@ -63,6 +64,11 @@ public class FakeMatchDetailRepository implements MatchDetailRepository {
 
         ReflectionTestUtils.setField(saved, "type", matchDetailDocument.getType());
         ReflectionTestUtils.setField(saved, "sportDetail", matchDetailDocument.getSportDetail());
+    }
+
+    @Override
+    public void updateBaseballInningState(MatchDetailDocument current, BaseballDetail detail) {
+        database.put(current.getId(), current.withSportDetail(detail));
     }
 
     @Override

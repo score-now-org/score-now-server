@@ -3,8 +3,8 @@ package com.scorenow.scorenow_api.domain.match.service;
 import com.scorenow.scorenow_api.domain.match.document.MatchDetailDocument;
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.SportDetail;
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.baseball.BaseballDetail;
-import com.scorenow.scorenow_api.domain.match.document.sportdetail.baseball.BaseballHalfInning;
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.baseball.BaseballInningScores;
+import com.scorenow.scorenow_api.domain.match.document.sportdetail.baseball.BaseballMatchState;
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.*;
 import com.scorenow.scorenow_api.domain.match.dto.sync.MatchDetailSyncSnapshot;
 import com.scorenow.scorenow_api.domain.match.dto.sync.MatchDetailSyncStadium;
@@ -89,48 +89,37 @@ public class MatchDetailService {
     private void applyLiveDetail(Match inplayMatch, MatchDetailSyncSnapshot snapshot) {
         SportCode sportCode = snapshot.sportCode();
 
-        validateAndCorrectBaseballSides(inplayMatch, snapshot);
-
+        BaseballSides sides = sportCode == SportCode.BASEBALL ? resolveBaseballSides(inplayMatch, snapshot) : null;
+        if (sides == BaseballSides.UNKNOWN) {
+            throw new BusinessException(ErrorCode.INVALID_PARAMETER, "야구 View API 경기 팀 정보가 기존 Match와 일치하지 않습니다.");
+        }
         MatchDetailDocument currentMatchDetailDocument = matchDetailRepository.findById(inplayMatch.getId())
                 .orElseGet(() -> detailDocument(inplayMatch.getId(), sportCode, null));
 
         validateDetailType(currentMatchDetailDocument, sportCode);
 
-        // 기존 종목 상세 정보와 정규화한 상세 정보를 비교하여 병합
-        SportDetail mergedSportDetail = mergeSportDetail(
-                sportCode,
-                currentMatchDetailDocument.getSportDetail(),
-                snapshot.sportDetail()
-        );
-
-        Integer homeScore = snapshot.homeScore();
-        Integer awayScore = snapshot.awayScore();
-        if (snapshot.footballViewScores() != null) {
-            FootballDetail previous = resolveFootballDetail(currentMatchDetailDocument.getSportDetail());
-            FootballResultRecord record = FootballViewResultPolicy.resolve(previous, snapshot);
-            FootballDetail detail = resolveFootballDetail(mergedSportDetail);
-            if (record.shootOutPlayed()) {
-                homeScore = null;
-                awayScore = null;
-                if (snapshot.footballViewScores().shootOut() != null) {
-                    detail = detail.withShootOutScore(snapshot.footballViewScores().shootOut().asShootOutScore());
-                }
+        SportDetail before = currentMatchDetailDocument.getSportDetail();
+        MatchDetailDocument nextDocument;
+        boolean scoreChanged;
+        if (sportCode == SportCode.BASEBALL) {
+            BaseballDetail current = resolveBaseballDetail(before);
+            BaseballDetail next = BaseballMatchState.applyInnings(current, baseballInnings(snapshot, sides), false, true);
+            if (next != current || before == null) {
+                matchDetailRepository.updateBaseballInningState(currentMatchDetailDocument, next);
             }
-            mergedSportDetail = detail.toBuilder().resultRecord(record).build();
+            scoreChanged = BaseballMatchState.applyCalculatedScore(inplayMatch, next);
+            nextDocument = currentMatchDetailDocument.withSportDetail(next);
+        } else {
+            FootballDetail previous = resolveFootballDetail(before);
+            FootballDetail merged = mergeFootballDetail(previous, snapshot.sportDetail());
+            FootballDetail next = FootballViewResultPolicy.apply(previous, merged, snapshot);
+            scoreChanged = FootballViewResultPolicy.canApplyLiveScore(next, snapshot)
+                    && updateLiveScore(inplayMatch, snapshot.homeScore(), snapshot.awayScore());
+            nextDocument = currentMatchDetailDocument.withSportDetail(next);
+            matchDetailRepository.upsertMatchDetail(nextDocument);
         }
 
-        // 새로운 문서 생성
-        MatchDetailDocument newMatchDetailDocument = MatchDetailDocument.builder()
-                .id(inplayMatch.getId())
-                .type(sportCode)
-                .sportDetail(mergedSportDetail)
-                .build();
-
-        boolean scoreChanged = updateLiveScore(inplayMatch, homeScore, awayScore);
-
         syncStadium(inplayMatch, snapshot);
-
-        matchDetailRepository.upsertMatchDetail(newMatchDetailDocument);
 
         boolean statusChanged = inplayMatch.getStatusCode() != snapshot.status();
         if (statusChanged) {
@@ -138,12 +127,12 @@ public class MatchDetailService {
         }
         Integer storedHome = inplayMatch.getHomeScore();
         Integer storedAway = inplayMatch.getAwayScore();
-        String statusText = statusChanged ? matchStatusDisplayResolver.resolve(inplayMatch, newMatchDetailDocument).getDisplayText() : null;
+        String statusText = statusChanged ? matchStatusDisplayResolver.resolve(inplayMatch, nextDocument).getDisplayText() : null;
         afterCommit(() -> {
             if (scoreChanged) {
                 eventPublisher.publishScoreChanged(inplayMatch.getId(), storedHome, storedAway);
             }
-            eventProcessorRegistry.process(currentMatchDetailDocument, newMatchDetailDocument);
+            eventProcessorRegistry.process(currentMatchDetailDocument, nextDocument);
             if (statusChanged) {
                 eventPublisher.publishMatchStatusChanged(inplayMatch.getId(), snapshot.status(), statusText);
             }
@@ -171,12 +160,18 @@ public class MatchDetailService {
                 .orElseGet(() -> detailDocument(match.getId(), SportCode.FOOTBALL, null));
         validateDetailType(currentDocument, SportCode.FOOTBALL);
         FootballDetail current = resolveFootballDetail(currentDocument.getSportDetail());
-        FootballResultRecord next = FootballViewResultPolicy.resolve(current, snapshot);
         boolean firstFinish = match.getStatusCode() != MatchStatus.ENDED;
         FootballDetail incoming = resolveFootballDetail(snapshot.sportDetail());
-        FootballDetail merged = firstFinish || currentDocument.getSportDetail() == null
-                ? mergeFootballDetail(current, incoming).withShootOutScore(null) : current;
-        merged = merged.toBuilder().resultRecord(next).build();
+        FootballDetail previous = current;
+        if (!firstFinish && current.getResultRecord() == null && currentDocument.getSportDetail() != null) {
+            previous = current.toBuilder()
+                    .resultRecord(FootballMatchState.readFinal(current, match.getHomeScore(), match.getAwayScore()))
+                    .build();
+        }
+        FootballDetail merged = FootballViewResultPolicy.apply(previous,
+                firstFinish || currentDocument.getSportDetail() == null ? mergeFootballDetail(current, incoming) : current,
+                snapshot);
+        FootballResultRecord next = merged.getResultRecord();
         MatchDetailDocument document = detailDocument(match.getId(), SportCode.FOOTBALL, merged);
         FootballShootOutScore priorShootOut = firstFinish ? current.getShootOutScore()
                 : FootballMatchResultResolver.resolveShootOutScore(match, currentDocument);
@@ -224,44 +219,30 @@ public class MatchDetailService {
     private void finishBaseballMatch(Match match, MatchDetailSyncSnapshot snapshot) {
         boolean firstFinish = match.getStatusCode() != MatchStatus.ENDED;
         BaseballSides sides = resolveBaseballSides(match, snapshot);
-        BetsScorePair official = snapshot.baseballFinalScore();
-        if (sides == BaseballSides.REVERSED && official != null) {
-            official = new BetsScorePair(official.away(), official.home());
-        }
-
         MatchDetailDocument current = matchDetailRepository.findById(match.getId())
                 .orElseGet(() -> detailDocument(match.getId(), SportCode.BASEBALL, null));
         validateDetailType(current, SportCode.BASEBALL);
-        MatchDetailDocument detail = current;
-        if (sides != BaseballSides.UNKNOWN) {
-            BaseballDetail before = resolveBaseballDetail(current.getSportDetail());
-            BaseballDetail incoming = resolveBaseballDetail(snapshot.sportDetail());
-            if (sides == BaseballSides.REVERSED && incoming.getInningScores() != null) {
-                incoming = incoming.withInningScores(incoming.getInningScores().swapSides());
-            }
-            BaseballDetail merged = firstFinish || current.getSportDetail() == null
-                    ? mergeSnapshotBaseballDetail(before, incoming) : before;
-            if (current.getSportDetail() == null || !Objects.equals(
-                    before.getInningScores() == null ? null : before.getInningScores().getScoresByHalfInning(),
-                    merged.getInningScores() == null ? null : merged.getInningScores().getScoresByHalfInning())) {
-                detail = detailDocument(match.getId(), SportCode.BASEBALL, merged);
-                matchDetailRepository.upsertMatchDetail(detail);
-            }
-        } else if (current.getSportDetail() == null) {
-            detail = detailDocument(match.getId(), SportCode.BASEBALL, BaseballDetail.empty());
-            matchDetailRepository.createInitialMatchDetailIfAbsent(detail);
+        BaseballDetail before = resolveBaseballDetail(current.getSportDetail());
+        BaseballDetail next = sides == BaseballSides.UNKNOWN
+                ? firstFinish ? BaseballMatchState.finishWithUnidentifiedTeams(before) : before
+                : BaseballMatchState.applyInnings(before, baseballInnings(snapshot, sides), firstFinish, true);
+        boolean detailChanged = before != next || current.getSportDetail() == null;
+        if (detailChanged) {
+            matchDetailRepository.updateBaseballInningState(current, next);
         }
 
         if (firstFinish && sides != BaseballSides.UNKNOWN) {
             syncStadium(match, snapshot);
         }
-        boolean scoreChanged = sides != BaseballSides.UNKNOWN && official != null
-                && updateLiveScore(match, official.home(), official.away());
+        boolean scoreChanged = sides != BaseballSides.UNKNOWN && BaseballMatchState.applyCalculatedScore(match, next);
         match.updateStatus(MatchStatus.ENDED);
-        MatchDetailDocument savedDetail = detail;
-        String statusText = firstFinish ? matchStatusDisplayResolver.resolve(match, savedDetail).getDisplayText() : null;
+        MatchDetailDocument saved = current.withSportDetail(next);
+        String statusText = firstFinish ? matchStatusDisplayResolver.resolve(match, saved).getDisplayText() : null;
         Integer homeScore = match.getHomeScore();
         Integer awayScore = match.getAwayScore();
+        if (sides != BaseballSides.UNKNOWN && detailChanged) {
+            logDifferentBaseballTotals(match.getId(), sides, snapshot.baseballFinalScore(), next.getCalculatedScore());
+        }
         afterCommit(() -> {
             if (firstFinish || scoreChanged) {
                 log.info("View 야구 종료 저장. matchId={}, scoreChanged={}, teamsIdentified={}",
@@ -271,12 +252,30 @@ public class MatchDetailService {
                 eventPublisher.publishScoreChanged(match.getId(), homeScore, awayScore);
             }
             if (firstFinish) {
-                if (savedDetail != current) {
-                    eventProcessorRegistry.process(current, savedDetail);
+                if (detailChanged) {
+                    eventProcessorRegistry.process(current, saved);
                 }
                 eventPublisher.publishMatchStatusChanged(match.getId(), MatchStatus.ENDED, statusText);
             }
         });
+    }
+
+    private static BaseballInningScores baseballInnings(MatchDetailSyncSnapshot snapshot, BaseballSides sides) {
+        BaseballInningScores innings = resolveBaseballDetail(snapshot.sportDetail()).getInningScores();
+        return innings != null && sides == BaseballSides.REVERSED ? innings.swapSides() : innings;
+    }
+
+    private void logDifferentBaseballTotals(Long matchId, BaseballSides sides, BetsScorePair official,
+                                            BaseballDetail.CalculatedScore calculated) {
+        if (official == null || calculated == null) {
+            return;
+        }
+        int home = sides == BaseballSides.REVERSED ? official.away() : official.home();
+        int away = sides == BaseballSides.REVERSED ? official.home() : official.away();
+        if (!calculated.matches(home, away)) {
+            log.info("야구 공식 점수와 이닝 합계 불일치. matchId={}, official={}-{}, innings={}-{}",
+                    matchId, home, away, calculated.home(), calculated.away());
+        }
     }
 
     private static void validateDetailType(MatchDetailDocument document, SportCode expected) {
@@ -300,86 +299,6 @@ public class MatchDetailService {
                 publish.run();
             }
         });
-    }
-
-    private SportDetail mergeSportDetail(
-            SportCode sportCode,
-            SportDetail currentSportDetail,
-            SportDetail newSportDetail) {
-
-        return switch (sportCode) {
-            case FOOTBALL -> mergeFootballDetail(currentSportDetail, newSportDetail);
-            case BASEBALL -> mergeBaseballDetail(currentSportDetail, newSportDetail);
-            default -> newSportDetail;
-        };
-    }
-
-    /**
-     * 기존 야구 경기 상세 문서와 Bets View API 를 통해 얻은 야구 상세 문서를 병합한다.
-     * 단, Bets 에서 제공하는 항목에 대해서만 교체를 진행한다.
-     */
-    private BaseballDetail mergeBaseballDetail(SportDetail currentSportDetail, SportDetail newSportDetail) {
-        BaseballDetail currentBaseballDetail = resolveBaseballDetail(currentSportDetail);
-        BaseballDetail newBaseballDetail = resolveBaseballDetail(newSportDetail);
-
-        BaseballInningScores mergedInningScores = mergeBaseballInningScores(
-                currentBaseballDetail.getInningScores(),
-                newBaseballDetail.getInningScores()
-        );
-        BaseballHalfInning mergedCurrentHalfInning = mergedInningScores == null
-                ? currentBaseballDetail.getCurrentHalfInning()
-                : mergedInningScores.resolveCurrentHalfInning();
-
-        BaseballDetail merged = currentBaseballDetail;
-        if (mergedInningScores != null) {
-            merged = merged.withInningScores(mergedInningScores);
-        }
-
-        if (mergedCurrentHalfInning != null) {
-            merged = merged.withCurrentHalfInning(mergedCurrentHalfInning);
-        }
-
-        return merged;
-    }
-
-    static BaseballDetail mergeSnapshotBaseballDetail(SportDetail current, SportDetail incoming) {
-        BaseballDetail detail = resolveBaseballDetail(current);
-        BaseballInningScores provided = resolveBaseballDetail(incoming).getInningScores();
-        if (provided == null || provided.getScoresByHalfInning().values().stream().noneMatch(Objects::nonNull)) {
-            return detail;
-        }
-
-        BaseballInningScores merged = mergeBaseballInningScores(detail.getInningScores(), provided);
-        BaseballHalfInning halfInning = merged.resolveCurrentHalfInning();
-        return detail.toBuilder()
-                .inningScores(merged)
-                .currentHalfInning(resolveIncomingOrCurrent(detail.getCurrentHalfInning(), halfInning))
-                .build();
-    }
-
-    private static BaseballInningScores mergeBaseballInningScores(BaseballInningScores current, BaseballInningScores incoming) {
-        if (current == null) {
-            return incoming;
-        }
-
-        return current.mergeProvided(incoming);
-    }
-
-    private void validateAndCorrectBaseballSides(Match match, MatchDetailSyncSnapshot snapshot) {
-        if (snapshot.sportCode() != SportCode.BASEBALL) {
-            return;
-        }
-
-        BaseballSides sides = resolveBaseballSides(match, snapshot);
-        if (sides == BaseballSides.UNKNOWN) {
-            throw new BusinessException(ErrorCode.INVALID_PARAMETER, "야구 View API 경기 팀 정보가 기존 Match와 일치하지 않습니다.");
-        }
-        if (sides == BaseballSides.REVERSED) {
-            Long previousHomeId = match.getHomeId();
-            match.updateHomeId(match.getAwayId());
-            match.updateAwayId(previousHomeId);
-            log.warn("야구 경기 홈·원정 자동 교정. matchId={}, apiMatchId={}", match.getId(), match.getApiMatchId());
-        }
     }
 
     private enum BaseballSides { SAME, REVERSED, UNKNOWN }
@@ -411,11 +330,38 @@ public class MatchDetailService {
         FootballDetail currentFootballDetail = resolveFootballDetail(currentSportDetail);
         FootballDetail newFootballDetail = resolveFootballDetail(newSportDetail);
         return currentFootballDetail.toBuilder()
-                .shootOutScore(resolveIncomingOrCurrent(currentFootballDetail.getShootOutScore(), newFootballDetail.getShootOutScore()))
+                .shootOutScore(mergeShootOutScore(currentFootballDetail.getShootOutScore(), newFootballDetail.getShootOutScore()))
                 .clock(resolveIncomingOrCurrent(currentFootballDetail.getClock(), newFootballDetail.getClock()))
                 .additionalTime(mergeAdditionalTime(currentFootballDetail.getAdditionalTime(), newFootballDetail.getAdditionalTime()))
-                .homeStats(resolveIncomingOrCurrent(currentFootballDetail.getHomeStats(), newFootballDetail.getHomeStats()))
-                .awayStats(resolveIncomingOrCurrent(currentFootballDetail.getAwayStats(), newFootballDetail.getAwayStats()))
+                .homeStats(mergeFootballStats(currentFootballDetail.getHomeStats(), newFootballDetail.getHomeStats()))
+                .awayStats(mergeFootballStats(currentFootballDetail.getAwayStats(), newFootballDetail.getAwayStats()))
+                .build();
+    }
+
+    private static FootballShootOutScore mergeShootOutScore(FootballShootOutScore current, FootballShootOutScore incoming) {
+        if (current == null || incoming == null) {
+            return resolveIncomingOrCurrent(current, incoming);
+        }
+        return FootballShootOutScore.builder()
+                .homeScore(resolveIncomingOrCurrent(current.getHomeScore(), incoming.getHomeScore()))
+                .awayScore(resolveIncomingOrCurrent(current.getAwayScore(), incoming.getAwayScore()))
+                .build();
+    }
+
+    private static FootballStats mergeFootballStats(FootballStats current, FootballStats incoming) {
+        if (current == null || incoming == null) {
+            return resolveIncomingOrCurrent(current, incoming);
+        }
+        return FootballStats.builder()
+                .yellowCards(resolveIncomingOrCurrent(current.getYellowCards(), incoming.getYellowCards()))
+                .redCards(resolveIncomingOrCurrent(current.getRedCards(), incoming.getRedCards()))
+                .shots(resolveIncomingOrCurrent(current.getShots(), incoming.getShots()))
+                .shotsOnTarget(resolveIncomingOrCurrent(current.getShotsOnTarget(), incoming.getShotsOnTarget()))
+                .possession(resolveIncomingOrCurrent(current.getPossession(), incoming.getPossession()))
+                .offsides(resolveIncomingOrCurrent(current.getOffsides(), incoming.getOffsides()))
+                .fouls(resolveIncomingOrCurrent(current.getFouls(), incoming.getFouls()))
+                .corners(resolveIncomingOrCurrent(current.getCorners(), incoming.getCorners()))
+                .freeKicks(resolveIncomingOrCurrent(current.getFreeKicks(), incoming.getFreeKicks()))
                 .build();
     }
 
@@ -454,7 +400,7 @@ public class MatchDetailService {
         return homeChanged || awayChanged;
     }
 
-    private static FootballDetail resolveFootballDetail(SportDetail sportDetail) {
+    static FootballDetail resolveFootballDetail(SportDetail sportDetail) {
         if (sportDetail == null) {
             return FootballDetail.empty();
         }
@@ -466,7 +412,7 @@ public class MatchDetailService {
         return footballDetail;
     }
 
-    private static BaseballDetail resolveBaseballDetail(SportDetail sportDetail) {
+    static BaseballDetail resolveBaseballDetail(SportDetail sportDetail) {
         if (sportDetail == null) {
             return BaseballDetail.empty();
         }

@@ -30,6 +30,8 @@ public interface MatchAppApiDocs {
 			POSTPONED, CANCELLED, ABANDONED 상태의 경기는 homeScore와 awayScore를 null로 반환합니다.
 			축구 경기는 총점과 승부차기 점수(shootOutScore)를 따로 제공합니다.
 			finishType은 확정된 종료 방식이며 REGULATION, EXTRA_TIME, PENALTY_SHOOTOUT 중 하나입니다.
+			총점 2-1만 확인한 축구 경기는 홈승으로 표시하고 finishType은 null입니다.
+			야구는 이닝별 점수를 합산합니다. 이닝 기록이 전혀 없는 새 종료 경기의 총점은 null입니다.
 			승부차기 종료의 표시 문구는 무승부이며 statusDisplay.detail로 실제 승리팀을 확인합니다.
 			각 경기에는 매핑된 경기장이 있으면 경기장명과 도시명을 반환하고, 없으면 stadium을 null로 반환합니다.
 			

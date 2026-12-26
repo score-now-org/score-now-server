@@ -16,6 +16,7 @@ import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.stereotype.Repository;
 
 import java.time.LocalDateTime;
+import java.util.Objects;
 import java.util.List;
 import java.util.Optional;
 
@@ -78,7 +79,33 @@ public class MatchDetailRepositoryImpl implements MatchDetailRepository {
                 .set("sportDetail", matchDetailDocument.getSportDetail())  // 종목 별 상세 정보
                 .set("updated_at", now);
 
-        mongoTemplate.upsert(query, update, MatchDetailDocument.class);
+        UpdateResult result = mongoTemplate.upsert(query, update, MatchDetailDocument.class);
+        if (!result.wasAcknowledged()) {
+            throw new IllegalStateException("경기 상세 저장을 확인할 수 없습니다.");
+        }
+    }
+
+    @Override
+    public void updateBaseballInningState(MatchDetailDocument current, BaseballDetail detail) {
+        if (current.getSportDetail() == null) {
+            upsertMatchDetail(current.withSportDetail(detail));
+            return;
+        }
+
+        Query query = Query.query(Criteria.where("_id").is(current.getId()).and("type").is(SportCode.BASEBALL)
+                .and("sportDetail").ne(null));
+        Update update = new Update().set("updated_at", LocalDateTime.now());
+        setBaseballInningState(update, detail);
+        UpdateResult result = mongoTemplate.updateFirst(query, update, MatchDetailDocument.class);
+        if (!result.wasAcknowledged() || result.getMatchedCount() != 1) {
+            throw new IllegalStateException("야구 이닝 기록 저장을 확인할 수 없습니다.");
+        }
+    }
+
+    private void setBaseballInningState(Update update, BaseballDetail detail) {
+        update.set("sportDetail.inningScores", detail.getInningScores())
+                .set("sportDetail.currentHalfInning", detail.getCurrentHalfInning())
+                .set("sportDetail.calculatedScore", detail.getCalculatedScore());
     }
 
     @Override
@@ -101,11 +128,11 @@ public class MatchDetailRepositoryImpl implements MatchDetailRepository {
         if (current.getSportDetail() == null) {
             target.and("sportDetail").is(null);
             update.set("sportDetail", merged);
-        } else if (incoming instanceof FootballDetail football && merged instanceof FootballDetail mergedFootball) {
-            updateFootballSnapshot(update, football, mergedFootball);
+        } else if (incoming instanceof FootballDetail football && merged instanceof FootballDetail mergedFootball
+                && current.getSportDetail() instanceof FootballDetail before) {
+            updateFootballSnapshot(update, football, before, mergedFootball);
         } else if (merged instanceof BaseballDetail baseball && merged != current.getSportDetail()) {
-            update.set("sportDetail.inningScores", baseball.getInningScores())
-                    .set("sportDetail.currentHalfInning", baseball.getCurrentHalfInning());
+            setBaseballInningState(update, baseball);
         }
 
         UpdateResult result = mongoTemplate.updateFirst(Query.query(target), update, MatchDetailDocument.class);
@@ -114,11 +141,14 @@ public class MatchDetailRepositoryImpl implements MatchDetailRepository {
         }
     }
 
-    private void updateFootballSnapshot(Update update, FootballDetail incoming, FootballDetail merged) {
+    private void updateFootballSnapshot(Update update, FootballDetail incoming, FootballDetail before, FootballDetail merged) {
+        if (!Objects.equals(before.getResultRecord(), merged.getResultRecord())) {
+            update.set("sportDetail.resultRecord", merged.getResultRecord());
+        }
         if (incoming.getClock() != null) {
             update.set("sportDetail.clock", merged.getClock());
         }
-        if (incoming.getShootOutScore() != null) {
+        if (before.getShootOutScore() != merged.getShootOutScore()) {
             update.set("sportDetail.shootOutScore", merged.getShootOutScore());
         }
         if (incoming.getAdditionalTime() != null) {

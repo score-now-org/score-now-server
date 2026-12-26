@@ -54,6 +54,7 @@ import com.scorenow.scorenow_api.domain.league.entity.LeagueExternalMapping;
 import com.scorenow.scorenow_api.domain.league.repository.LeagueExternalMappingRepositoryImpl;
 import com.scorenow.scorenow_api.domain.league.service.standings.TeamStandingLookupService;
 import com.scorenow.scorenow_api.domain.match.controller.AdminEventViewSnapshotController;
+import com.scorenow.scorenow_api.domain.match.controller.AdminMatchController;
 import com.scorenow.scorenow_api.domain.match.controller.AdminMatchDetailController;
 import com.scorenow.scorenow_api.domain.match.controller.BaseballAdminMatchDetailController;
 import com.scorenow.scorenow_api.domain.match.controller.MatchAppController;
@@ -66,8 +67,18 @@ import com.scorenow.scorenow_api.domain.match.document.sportdetail.baseball.Base
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.baseball.BaseballHalfInning;
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.baseball.BaseballInningScores;
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballDetail;
+import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballFinishType;
+import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballMatchState;
+import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballResultRecord;
+import com.scorenow.scorenow_api.domain.match.dto.request.FootballPhaseTransitionRequest;
+import com.scorenow.scorenow_api.domain.match.dto.request.FootballShootOutScoreUpdateRequest;
+import com.scorenow.scorenow_api.domain.match.dto.request.MatchStatusUpdateRequest;
+import com.scorenow.scorenow_api.domain.match.dto.request.MatchUpdateRequest;
+import com.scorenow.scorenow_api.domain.match.dto.response.statusdisplay.EndedStatusDisplayDetailResponse;
 import com.scorenow.scorenow_api.domain.match.entity.Match;
+import com.scorenow.scorenow_api.domain.match.entity.MatchResult;
 import com.scorenow.scorenow_api.domain.match.entity.MatchStatus;
+import com.scorenow.scorenow_api.domain.match.mapper.MatchMapper;
 import com.scorenow.scorenow_api.domain.match.realtime.MatchRealtimeEventPublisher;
 import com.scorenow.scorenow_api.domain.match.redis.InplayRedisService;
 import com.scorenow.scorenow_api.domain.match.repository.BaseballMatchDetailRepository;
@@ -82,12 +93,15 @@ import com.scorenow.scorenow_api.domain.match.service.displaytext.football.Footb
 import com.scorenow.scorenow_api.domain.match.service.sportdetail.normalizer.BaseballDetailNormalizer;
 import com.scorenow.scorenow_api.domain.match.service.sportdetail.normalizer.FootballDetailNormalizer;
 import com.scorenow.scorenow_api.domain.match.service.sportdetail.processor.SportDetailEventProcessorRegistry;
+import com.scorenow.scorenow_api.domain.match.service.sportdetail.result.BaseballMatchResultResolver;
+import com.scorenow.scorenow_api.domain.match.service.sportdetail.result.FootballMatchResultResolver;
 import com.scorenow.scorenow_api.domain.match.service.sportdetail.result.MatchResultResolverRegistry;
 import com.scorenow.scorenow_api.domain.match.service.statusdisplay.InplayStatusDisplayResolverRegistry;
 import com.scorenow.scorenow_api.domain.match.service.statusdisplay.MatchStatusDisplayResolver;
 import com.scorenow.scorenow_api.domain.match.service.statusdisplay.baseball.BaseballInplayStatusDisplayResolver;
 import com.scorenow.scorenow_api.domain.match.service.statusdisplay.football.FootballInplayStatusDisplayResolver;
 import com.scorenow.scorenow_api.domain.odds.service.MatchOddsAppQueryService;
+import com.scorenow.scorenow_api.domain.odds.service.MatchOddsDisplayPolicyInitializationService;
 import com.scorenow.scorenow_api.domain.sport.entity.Sport;
 import com.scorenow.scorenow_api.domain.sport.entity.SportExternalMapping;
 import com.scorenow.scorenow_api.domain.sport.model.SportCode;
@@ -106,6 +120,8 @@ import jakarta.persistence.EntityManager;
 @DataJpaTest(properties = "spring.datasource.url=jdbc:h2:mem:event-view-snapshot;MODE=MySQL")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({AdminEventViewSnapshotService.class, FootballAdminMatchDetailService.class,
+	AdminMatchService.class, MatchMapper.class, MatchTeamDisplayOrderPolicy.class,
+	FootballMatchResultResolver.class, BaseballMatchResultResolver.class,
 	FootballDetailNormalizer.class, BaseballDetailNormalizer.class, BaseballAdminMatchDetailService.class,
 	MatchEventResolver.class, TeamExternalLookupService.class, MatchAppQueryService.class,
 	MatchStatusDisplayResolver.class, InplayStatusDisplayResolverRegistry.class, MatchResultResolverRegistry.class,
@@ -122,6 +138,12 @@ class AdminEventViewSnapshotIntegrationTest {
 
 	@Autowired
 	private AdminEventViewSnapshotService snapshots;
+	@Autowired
+	private AdminMatchService matchAdmin;
+	@MockBean
+	private MatchDetailInitializationService matchDetailInitialization;
+	@MockBean
+	private MatchOddsDisplayPolicyInitializationService matchOddsInitialization;
 	@Autowired
 	private FootballAdminMatchDetailService footballAdmin;
 	@Autowired
@@ -186,6 +208,8 @@ class AdminEventViewSnapshotIntegrationTest {
 		details.clear();
 		when(detailRepository.findById(any())).thenAnswer(invocation ->
 			Optional.ofNullable(details.get(invocation.getArgument(0))));
+		when(detailRepository.findAllById(any())).thenAnswer(invocation ->
+				invocation.<java.util.List<Long>>getArgument(0).stream().map(details::get).filter(Objects::nonNull).toList());
 		doAnswer(invocation -> {
 			MatchDetailDocument current = invocation.getArgument(0);
 			SportDetail merged = invocation.getArgument(2);
@@ -193,8 +217,28 @@ class AdminEventViewSnapshotIntegrationTest {
 			return null;
 		}).when(detailRepository).updateSnapshotDetail(any(), any(), any());
 
+		doAnswer(invocation -> {
+			MatchDetailDocument next = invocation.getArgument(0);
+			details.computeIfPresent(next.getId(), (id, current) -> current.withSportDetail(next.getSportDetail()));
+			return null;
+		}).when(detailRepository).upsertMatchDetail(any());
+		doAnswer(invocation -> {
+			Long id = invocation.getArgument(0);
+			details.computeIfPresent(id, (key, current) -> current.withSportDetail(
+					((FootballDetail) current.getSportDetail()).withShootOutScore(invocation.getArgument(1))));
+			return null;
+		}).when(footballDetails).updateShootOutScore(any(), any());
+
+		doAnswer(invocation -> {
+			MatchDetailDocument document = invocation.getArgument(0);
+			details.computeIfPresent(document.getId(),
+					(key, current) -> current.withSportDetail(invocation.getArgument(1)));
+			return null;
+		}).when(detailRepository).updateBaseballInningState(any(), any());
+
 		mvc = MockMvcBuilders.standaloneSetup(new AdminEventViewSnapshotController(mapper, snapshots),
 				new AdminMatchDetailController(footballAdmin), new BaseballAdminMatchDetailController(baseballAdmin),
+						new AdminMatchController(matchAdmin),
 				new MatchAppController(appQuery, appStatistics, appOdds,
 					org.mockito.Mockito.mock(MatchLineupAppQueryService.class)))
 			.setControllerAdvice(new GlobalExceptionHandler())
@@ -227,6 +271,297 @@ class AdminEventViewSnapshotIntegrationTest {
 			event.withObject("/home").put("id", "201" + externalSuffix);
 			event.withObject("/away").put("id", "202" + externalSuffix);
 		}
+	}
+
+	@ParameterizedTest
+	@CsvSource({"phase, 2, 1, HOME_WIN, 연장 홈승", "status, 1, 2, AWAY_WIN, 연장 홈패",
+			"general, 2, 1, HOME_WIN, 연장 홈승", "general, 1, 2, AWAY_WIN, 연장 홈패"})
+	void 수동_연장_종료를_앱_목록과_상세에서_동일하게_표시한다(
+			String path, int home, int away, MatchResult winner, String text) {
+		setPhase("EXTRA_SECOND_HALF");
+		MatchUpdateRequest score = new MatchUpdateRequest();
+		score.setHomeScore(home);
+		score.setAwayScore(away);
+		if ("general".equals(path)) {
+			score.setStatusCode(MatchStatus.ENDED);
+		}
+		matchAdmin.updateMatch(footballMatchId, score);
+		if ("phase".equals(path)) {
+			setPhase("FULL_TIME");
+		} else if ("status".equals(path)) {
+			setFootballStatus("ENDED");
+		}
+
+		assertFootballResult(text, FootballFinishType.EXTRA_TIME, winner);
+		verify(events).publishMatchStatusChanged(footballMatchId, MatchStatus.ENDED, text);
+	}
+
+	@ParameterizedTest
+	@CsvSource({"SECOND_HALF, REGULATION", "EXTRA_TIME_WAITING, REGULATION", "EXTRA_TIME_ENDED, EXTRA_TIME"})
+	void 수동_종료에서_연장_대기와_실제_연장_경기를_구분한다(String phase, FootballFinishType finishType) {
+		setPhase(phase);
+		setFootballScore(2, 1);
+		setPhase("FULL_TIME");
+
+		assertFootballResult(finishType == FootballFinishType.EXTRA_TIME ? "연장 홈승" : "홈승",
+				finishType, MatchResult.HOME_WIN);
+	}
+
+	@Test
+	void 단계가_없으면_승패만_확정한다() {
+		setFootballScore(2, 1);
+		setFootballStatus("ENDED");
+
+		assertFootballResult("홈승", null, MatchResult.HOME_WIN);
+	}
+
+	@ParameterizedTest
+	@CsvSource({"SECOND_HALF, 3, 4, AWAY_WIN", "EXTRA_SECOND_HALF, 5, 4, HOME_WIN"})
+	void 수동_승부차기는_총점과_최종_점수를_구분한다(
+			String phase, int home, int away, MatchResult result) {
+		setFootballScore(1, 1);
+		setPhase(phase);
+		setPhase("PENALTY_SHOOTOUT");
+		setShootOut(2, 2);
+		assertThat(appQuery.getMatch(footballMatchId).shootOutScore().getHomeScore()).isEqualTo(2);
+		setPhase("FULL_TIME");
+		assertFootballResult("종료", null, MatchResult.UNKNOWN);
+		assertThat(footballAdmin.getFootballMatchDetail(footballMatchId).getResult()).isEqualTo(MatchResult.UNKNOWN);
+		assertThat(appQuery.getMatch(footballMatchId).shootOutScore()).isNull();
+
+		clearInvocations(events);
+		setShootOut(home, away);
+		assertFootballResult("무승부", FootballFinishType.PENALTY_SHOOTOUT, result);
+		var corrected = appQuery.getMatch(footballMatchId);
+		assertThat(corrected.homeScore()).isEqualTo(1);
+		assertThat(corrected.awayScore()).isEqualTo(1);
+		assertThat(corrected.shootOutScore().getHomeScore()).isEqualTo(home);
+		assertThat(corrected.shootOutScore().getAwayScore()).isEqualTo(away);
+		verify(events, org.mockito.Mockito.never()).publishMatchStatusChanged(any(), any(), any());
+	}
+
+	@Test
+	void 단계_정정과_재개로_유효하지_않은_기록을_해제한_뒤_재종료한다() {
+		setFootballScore(2, 1);
+		setPhase("EXTRA_SECOND_HALF");
+		setPhase("PENALTY_SHOOTOUT");
+		setShootOut(3, 4);
+		setPhase("EXTRA_SECOND_HALF");
+		assertThat(appQuery.getMatch(footballMatchId).shootOutScore()).isNull();
+		setPhase("SECOND_HALF");
+		setPhase("FULL_TIME");
+		assertFootballResult("홈승", FootballFinishType.REGULATION, MatchResult.HOME_WIN);
+
+		setFootballStatus("IN_PLAY");
+		assertThat(appQuery.getMatch(footballMatchId).homeScore()).isEqualTo(2);
+		assertThat(appQuery.getMatch(footballMatchId).finishType()).isNull();
+		assertThat(appQuery.getMatch(footballMatchId).statusDisplay().getDetail()).isNull();
+		setPhase("EXTRA_SECOND_HALF");
+		setPhase("FULL_TIME");
+		assertFootballResult("연장 홈승", FootballFinishType.EXTRA_TIME, MatchResult.HOME_WIN);
+
+		setFootballScore(1, 2);
+		assertFootballResult("연장 홈패", FootballFinishType.EXTRA_TIME, MatchResult.AWAY_WIN);
+	}
+
+	@Test
+	void 수동_승부차기와_총점이_맞지_않으면_총점_정정_후에만_확정한다() {
+		setFootballScore(2, 1);
+		setPhase("PENALTY_SHOOTOUT");
+		setShootOut(3, 4);
+		setFootballStatus("ENDED");
+		assertFootballResult("종료", null, MatchResult.UNKNOWN);
+
+		setFootballScore(2, 2);
+		assertFootballResult("무승부", FootballFinishType.PENALTY_SHOOTOUT, MatchResult.AWAY_WIN);
+	}
+
+	@Test
+	void 재개와_단계_정정_후_이전_자동_승부차기_결과를_사용하지_않는다() {
+		new TransactionTemplate(transactions).executeWithoutResult(tx -> {
+			Match match = matches.findByIdForUpdate(batchMatchId).orElseThrow();
+			match.updateHomeScore(1);
+			match.updateAwayScore(1);
+			match.updateStatus(MatchStatus.ENDED);
+		});
+		details.computeIfPresent(batchMatchId, (id, current) -> current.withSportDetail(
+				FootballMatchState.finish(FootballDetail.empty(), true, true, false,
+						new FootballResultRecord.Total(new FootballResultRecord.Score(1, 1)),
+						new FootballResultRecord.Score(3, 4))));
+		MatchUpdateRequest handover = new MatchUpdateRequest();
+		handover.setIsManual(true);
+		matchAdmin.updateMatch(batchMatchId, handover);
+		assertThat(appQuery.getMatch(batchMatchId).finishType()).isEqualTo(FootballFinishType.PENALTY_SHOOTOUT);
+
+		MatchUpdateRequest reopen = new MatchUpdateRequest();
+		reopen.setStatusCode(MatchStatus.IN_PLAY);
+		matchAdmin.updateMatch(batchMatchId, reopen);
+		footballAdmin.updatePhase(batchMatchId,
+				mapper.convertValue(Map.of("footballPhase", "SECOND_HALF"), FootballPhaseTransitionRequest.class));
+		MatchUpdateRequest finish = new MatchUpdateRequest();
+		finish.setStatusCode(MatchStatus.ENDED);
+		matchAdmin.updateMatch(batchMatchId, finish);
+
+		var corrected = appQuery.getMatch(batchMatchId);
+		assertThat(corrected.finishType()).isEqualTo(FootballFinishType.REGULATION);
+		assertThat(corrected.shootOutScore()).isNull();
+		assertThat(((EndedStatusDisplayDetailResponse) corrected.statusDisplay().getDetail()).getResult())
+				.isEqualTo("DRAW");
+	}
+
+	@ParameterizedTest
+	@ValueSource(booleans = {false, true})
+	void 축구_점수_API로_야구_총점을_바꿀_수_없다(boolean ended) throws Exception {
+		prepareBaseballMatch();
+		if (ended) {
+			setBaseballStatus("ENDED");
+		}
+		Match before = matches.findById(baseballMatchId).orElseThrow();
+		var detail = details.get(baseballMatchId);
+		clearInvocations(events);
+
+		mvc.perform(put(DETAIL + "/score", baseballMatchId)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"homeScore\":7,\"awayScore\":4}"))
+				.andExpect(status().isBadRequest());
+
+		Match after = matches.findById(baseballMatchId).orElseThrow();
+		assertThat(after.getHomeScore()).isEqualTo(before.getHomeScore());
+		assertThat(after.getAwayScore()).isEqualTo(before.getAwayScore());
+		assertThat(details.get(baseballMatchId)).isSameAs(detail);
+		verifyNoInteractions(events);
+	}
+
+	@Test
+	void 야구_이닝을_정정한_뒤_일반_수정으로_총점을_덮어쓸_수_없다() throws Exception {
+		prepareBaseballMatch();
+		setBaseballInnings("""
+				{"inningScores":[{"inningNumber":1,"homeScore":4,"awayScore":4},
+								 {"inningNumber":10,"homeScore":0,"awayScore":0}]}
+				""");
+		setBaseballStatus("ENDED");
+		setBaseballInnings("""
+				{"inningScores":[{"inningNumber":10,"homeScore":1}]}
+				""");
+
+		mvc.perform(patch("/api/v1/admin/matches/{id}", baseballMatchId)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"homeScore\":9,\"awayScore\":0}"))
+				.andExpect(status().isOk());
+		assertBaseballScores(5, 4, "홈승");
+	}
+
+	@Test
+	void 과거_야구의_이닝이_같으면_총점을_보존하고_실제_이닝_정정만_반영한다() throws Exception {
+		prepareBaseballMatch();
+		new TransactionTemplate(transactions).executeWithoutResult(tx -> {
+			Match match = matches.findByIdForUpdate(baseballMatchId).orElseThrow();
+			match.updateStatus(MatchStatus.ENDED);
+			match.updateHomeScore(5);
+			match.updateAwayScore(4);
+		});
+		details.computeIfPresent(baseballMatchId, (id, doc) -> doc.withSportDetail(BaseballDetail.builder()
+				.inningScores(BaseballInningScores.of(Map.of(BaseballHalfInning.FIRST_INNING_TOP, 4,
+						BaseballHalfInning.FIRST_INNING_BOTTOM, 4))).build()));
+
+		assertBaseballScores(5, 4, "홈승");
+		setBaseballInnings("""
+				{"inningScores":[{"inningNumber":1,"homeScore":4}]}
+				""");
+		assertBaseballScores(5, 4, "홈승");
+		verifyNoInteractions(events);
+		setBaseballInnings("""
+				{"inningScores":[{"inningNumber":10,"awayScore":1}]}
+				""");
+		assertBaseballScores(4, 5, "홈패");
+	}
+
+	@ParameterizedTest
+	@ValueSource(booleans = {true, false})
+	void 야구_종료에서_빈_이닝과_명시적인_0점을_구분한다(boolean scored) throws Exception {
+		prepareBaseballMatch();
+		details.computeIfPresent(baseballMatchId, (id, doc) -> doc.withSportDetail(BaseballDetail.empty()));
+		if (scored) {
+			setBaseballInnings("""
+					{"inningScores":[{"inningNumber":1,"homeScore":0,"awayScore":0}]}
+					""");
+		}
+		setBaseballStatus("ENDED");
+		assertBaseballScores(scored ? 0 : null, scored ? 0 : null, scored ? "무승부" : "종료");
+	}
+
+	private void setBaseballInnings(String body) throws Exception {
+		mvc.perform(put(DETAIL + "/baseball/inning-scores", baseballMatchId)
+						.contentType(MediaType.APPLICATION_JSON).content(body))
+				.andExpect(status().isOk());
+	}
+
+	private void setBaseballStatus(String status) throws Exception {
+		mvc.perform(put(DETAIL + "/baseball/status", baseballMatchId)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(mapper.writeValueAsString(Map.of("status", status))))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.success").value(true))
+				.andExpect(jsonPath("$.data").doesNotExist());
+	}
+
+	private void assertBaseballScores(Integer home, Integer away, String text) {
+		var admin = baseballAdmin.getBaseballMatchDetail(baseballMatchId);
+		var detail = appQuery.getMatch(baseballMatchId);
+		assertThat(admin.getHomeScore()).isEqualTo(home);
+		assertThat(admin.getAwayScore()).isEqualTo(away);
+		assertThat(detail.homeScore()).isEqualTo(home);
+		assertThat(detail.awayScore()).isEqualTo(away);
+		assertThat(detail.statusDisplay().getDisplayText()).isEqualTo(text);
+		var ended = (EndedStatusDisplayDetailResponse) detail.statusDisplay().getDetail();
+		assertThat(admin.getResult().name()).isEqualTo(ended.getResult());
+		Match match = matches.findById(baseballMatchId).orElseThrow();
+		var item = appQuery.getMatchesWithFeatured(match.getStartAt().toLocalDate(), SportCode.BASEBALL, match.getLeagueId())
+				.getLeagueMatches().get(0).getMatches().get(0);
+		assertThat(item.getStatusDisplay()).usingRecursiveComparison().isEqualTo(detail.statusDisplay());
+		assertThat(item.getHomeScore()).isEqualTo(home);
+		assertThat(item.getAwayScore()).isEqualTo(away);
+	}
+
+	private void setFootballScore(int home, int away) {
+		MatchUpdateRequest score = new MatchUpdateRequest();
+		score.setHomeScore(home);
+		score.setAwayScore(away);
+		matchAdmin.updateMatch(footballMatchId, score);
+	}
+
+	private void setShootOut(int home, int away) {
+		var request = mapper.convertValue(Map.of("homeShootOutScore", home, "awayShootOutScore", away),
+				FootballShootOutScoreUpdateRequest.class);
+		footballAdmin.updateShootOutScore(footballMatchId, request);
+	}
+
+	private void setPhase(String phase) {
+		var request = mapper.convertValue(Map.of("footballPhase", phase), FootballPhaseTransitionRequest.class);
+		footballAdmin.updatePhase(footballMatchId, request);
+	}
+
+	private void setFootballStatus(String status) {
+		var request = mapper.convertValue(Map.of("status", status), MatchStatusUpdateRequest.class);
+		footballAdmin.updateMatchStatus(footballMatchId, request);
+	}
+
+	private void assertFootballResult(String text, FootballFinishType finishType, MatchResult winner) {
+		var detail = appQuery.getMatch(footballMatchId);
+		assertThat(detail.statusCode()).isEqualTo("ENDED");
+		assertThat(detail.statusDisplay().getDisplayText()).isEqualTo(text);
+		assertThat(detail.finishType()).isEqualTo(finishType);
+		assertThat(((EndedStatusDisplayDetailResponse) detail.statusDisplay().getDetail()).getResult())
+				.isEqualTo(winner.name());
+		assertThat(footballAdmin.getFootballMatchDetail(footballMatchId).getResult()).isEqualTo(winner);
+		Match match = matches.findById(footballMatchId).orElseThrow();
+		var item = appQuery.getMatchesWithFeatured(match.getStartAt().toLocalDate(), SportCode.FOOTBALL, match.getLeagueId())
+				.getLeagueMatches().get(0).getMatches().stream()
+				.filter(row -> row.getId().equals(footballMatchId)).findFirst().orElseThrow();
+		assertThat(item.getStatusDisplay()).usingRecursiveComparison().isEqualTo(detail.statusDisplay());
+		assertThat(item.getFinishType()).isEqualTo(finishType);
+		assertThat(item.getHomeScore()).isEqualTo(detail.homeScore());
+		assertThat(item.getAwayScore()).isEqualTo(detail.awayScore());
 	}
 
 	@Test
@@ -304,7 +639,7 @@ class AdminEventViewSnapshotIntegrationTest {
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.outcome").value("applied"));
 
-		assertFootball(footballMatchId, MatchStatus.IN_PLAY, 2, 1);
+		assertFootball(footballMatchId, MatchStatus.IN_PLAY, 0, 0);
 		mvc.perform(get(DETAIL, footballMatchId))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.footballDetail.phaseCode").value("PENALTY_SHOOTOUT"));
@@ -374,6 +709,25 @@ class AdminEventViewSnapshotIntegrationTest {
 	}
 
 	@Test
+	void 종료_상세만_남은_경기에_승부차기_원문을_적용해도_총점을_보존한다() throws Exception {
+		// MySQL은 진행 중 0-0이고 MongoDB에만 정규시간 종료 기록이 남았다.
+		var record = new FootballResultRecord(false, false, true, true,
+				new FootballResultRecord.Total(new FootballResultRecord.Score(0, 0)), null);
+		details.computeIfPresent(footballMatchId, (id, document) ->
+				document.withSportDetail(FootballDetail.builder().resultRecord(record).build()));
+		ObjectNode event = footballEvent();
+		event.put("time_status", "1").put("ss", "3-4");
+		event.withObject("/timer").put("md", 4);
+		event.withObject("/scores").set("4", mapper.createObjectNode().put("home", 3).put("away", 4));
+
+		apply(footballMatchId, "1324", footballBatch, CAPTURED_AT)
+				.andExpect(status().isOk()).andExpect(jsonPath("$.data.outcome").value("applied"));
+		assertFootball(footballMatchId, MatchStatus.IN_PLAY, 0, 0);
+		assertThat(appQuery.getMatch(footballMatchId).shootOutScore().getAwayScore()).isEqualTo(4);
+		verifyNoInteractions(bets, events, sportEvents);
+	}
+
+	@Test
 	void 상세_저장_이후_커밋이_실패하면_경기_행을_롤백하고_실패를_응답한다() throws Exception {
 		doAnswer(invocation -> {
 			MatchDetailDocument current = invocation.getArgument(0);
@@ -403,8 +757,8 @@ class AdminEventViewSnapshotIntegrationTest {
 
 		mvc.perform(get(DETAIL + "/baseball", baseballMatchId))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.data.homeScore").value(5))
-			.andExpect(jsonPath("$.data.awayScore").value(3))
+				.andExpect(jsonPath("$.data.homeScore").value(1))
+				.andExpect(jsonPath("$.data.awayScore").value(2))
 			.andExpect(jsonPath("$.data.baseballDetail.currentInning.halfInningCode").value("SECOND_INNING_TOP"))
 			.andExpect(jsonPath("$.data.baseballDetail.inningScores[0].homeScore").value(1))
 			.andExpect(jsonPath("$.data.baseballDetail.inningScores[0].awayScore").value(0))
@@ -419,8 +773,8 @@ class AdminEventViewSnapshotIntegrationTest {
 
 		mvc.perform(get(APP_DETAIL, baseballMatchId))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.data.homeScore").value(5))
-			.andExpect(jsonPath("$.data.awayScore").value(3))
+				.andExpect(jsonPath("$.data.homeScore").value(1))
+				.andExpect(jsonPath("$.data.awayScore").value(2))
 			.andExpect(jsonPath("$.data.sportDetail.currentInning.code").value("SECOND_INNING_TOP"))
 			.andExpect(jsonPath("$.data.sportDetail.inningScores[1].awayScore").value(2))
 			.andExpect(jsonPath("$.data.sportDetail.detailed.count.balls").value(2));
@@ -477,11 +831,32 @@ class AdminEventViewSnapshotIntegrationTest {
 	}
 
 	@Test
+	void 야구_종료_스냅샷은_공식_총점과_달라도_저장된_이닝과_새_이닝을_합산한다() throws Exception {
+		prepareBaseballMatch();
+		var event = (ObjectNode) baseballBatch.path("results").get(1);
+		event.put("time_status", "3");
+		event.withObject("/scores").set("10", mapper.createObjectNode().put("away", 3).put("home", 4));
+		event.withObject("/scores").remove("2");
+
+		apply(baseballMatchId, "8124", baseballBatch, CAPTURED_AT)
+				.andExpect(status().isOk()).andExpect(jsonPath("$.data.outcome").value("applied"));
+		assertBaseballScores(4, 4, "무승부");
+		var saved = (BaseballDetail) details.get(baseballMatchId).getSportDetail();
+		assertThat(saved.getPitcher()).isEqualTo("등록 투수");
+		assertThat(saved.getBatter()).isEqualTo("등록 타자");
+		assertThat(saved.getCount().getBalls()).isEqualTo(2);
+		verifyNoInteractions(bets, events, sportEvents);
+	}
+
+	@Test
 	void 종료_스냅샷_적용_후_과거_진행_중_요청은_건너뛴다() throws Exception {
 		footballEvent().put("time_status", 3);
+		footballEvent().withObject("/scores").set("3", mapper.createObjectNode().put("home", 2).put("away", 1));
 		apply(footballMatchId, "1324", footballBatch, CAPTURED_AT)
 			.andExpect(status().isOk()).andExpect(jsonPath("$.data.outcome").value("applied"));
 		assertFootball(footballMatchId, MatchStatus.ENDED, 2, 1);
+		assertFootballResult("연장 홈승", FootballFinishType.EXTRA_TIME, MatchResult.HOME_WIN);
+		verifyNoInteractions(bets, events, sportEvents);
 
 		clearInvocations(detailRepository);
 		footballEvent().put("time_status", "1").put("ss", "1-0");
@@ -507,8 +882,8 @@ class AdminEventViewSnapshotIntegrationTest {
 			.andExpect(status().isOk()).andExpect(jsonPath("$.data.outcome").value("applied"));
 		mvc.perform(get(DETAIL + "/baseball", baseballMatchId))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.data.homeScore").value(5))
-			.andExpect(jsonPath("$.data.awayScore").value(3))
+				.andExpect(jsonPath("$.data.homeScore").value(1))
+				.andExpect(jsonPath("$.data.awayScore").value(0))
 			.andExpect(jsonPath("$.data.baseballDetail.currentInning.halfInningCode").value("THIRD_INNING_TOP"))
 			.andExpect(jsonPath("$.data.baseballDetail.inningScores[0].homeScore").value(1));
 	}

@@ -13,6 +13,7 @@ import com.scorenow.scorenow_api.domain.match.dto.request.MatchStatusUpdateReque
 import com.scorenow.scorenow_api.domain.match.dto.response.BaseballAdminMatchDetailResponse;
 import com.scorenow.scorenow_api.domain.match.service.BaseballAdminMatchDetailService;
 import com.scorenow.scorenow_api.global.dto.ApiResponse;
+import io.swagger.v3.oas.annotations.Operation;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -57,6 +58,11 @@ public class BaseballAdminMatchDetailController {
         return ApiResponse.success();
     }
 
+    @Operation(summary = "야구 이닝별 점수 수정", description = """
+            입력한 점수로 해당 이닝을 정정하고 전체 이닝을 합산합니다.
+            예를 들어 10회 말 1점은 {"inningScores":[{"inningNumber":10,"homeScore":1}]}로 입력합니다.
+            생략하거나 null인 점수는 유지됩니다. 무득점으로 정정하려면 0을 입력합니다.
+            """)
     @PutMapping("/inning-scores")
     public ApiResponse<Void> updateInningScores(
             @PathVariable Long matchId,

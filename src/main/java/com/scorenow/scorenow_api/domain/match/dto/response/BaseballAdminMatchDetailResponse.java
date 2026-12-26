@@ -2,6 +2,7 @@ package com.scorenow.scorenow_api.domain.match.dto.response;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.scorenow.scorenow_api.domain.match.entity.MatchStatus;
+import com.scorenow.scorenow_api.domain.match.entity.MatchResult;
 import com.scorenow.scorenow_api.domain.match.dto.response.AdminMatchSearchOptionsResponse.StatusOption;
 import java.util.Arrays;
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.baseball.*;
@@ -54,6 +55,10 @@ public class BaseballAdminMatchDetailResponse {
 
     @Schema(description = "경기 상태명", example = "진행중")
     private String statusName;
+
+    @Schema(description = "경기 결과. statusCode가 ENDED이고 result가 UNKNOWN일 때 결과 미확정 안내를 표시합니다.",
+            example = "UNKNOWN")
+    private MatchResult result;
 
     @Schema(description = "홈팀 점수", example = "1")
     private Integer homeScore;

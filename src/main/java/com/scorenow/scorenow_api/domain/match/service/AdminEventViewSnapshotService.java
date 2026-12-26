@@ -7,7 +7,8 @@ import com.scorenow.scorenow_api.domain.common.enums.DataOrigin;
 import com.scorenow.scorenow_api.domain.league.entity.LeagueExternalMapping;
 import com.scorenow.scorenow_api.domain.league.repository.LeagueExternalMappingRepository;
 import com.scorenow.scorenow_api.domain.match.document.MatchDetailDocument;
-import com.scorenow.scorenow_api.domain.match.document.sportdetail.SportDetail;
+import com.scorenow.scorenow_api.domain.match.document.sportdetail.baseball.BaseballMatchState;
+import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballDetail;
 import com.scorenow.scorenow_api.domain.match.dto.request.EventViewSnapshotRequest;
 import com.scorenow.scorenow_api.domain.match.dto.response.EventViewSnapshotApplyResponse;
 import com.scorenow.scorenow_api.domain.match.dto.sync.MatchDetailSyncSnapshot;
@@ -16,7 +17,8 @@ import com.scorenow.scorenow_api.domain.match.entity.MatchStatus;
 import com.scorenow.scorenow_api.domain.match.repository.MatchDetailRepository;
 import com.scorenow.scorenow_api.domain.match.repository.jpa.MatchRepository;
 import com.scorenow.scorenow_api.domain.match.service.sportdetail.normalizer.BaseballDetailNormalizer;
-import com.scorenow.scorenow_api.domain.match.service.sportdetail.normalizer.BetsViewSnapshotMapper;
+import com.scorenow.scorenow_api.domain.match.service.sportdetail.result.FootballViewResultPolicy;
+import com.scorenow.scorenow_api.domain.match.service.sportdetail.synchronizer.AutomaticBetsViewSnapshotMapper;
 import com.scorenow.scorenow_api.domain.match.service.sportdetail.normalizer.FootballDetailNormalizer;
 import com.scorenow.scorenow_api.domain.sport.entity.SportExternalMapping;
 import com.scorenow.scorenow_api.domain.sport.model.SportCode;
@@ -70,21 +72,43 @@ public class AdminEventViewSnapshotService {
         if (currentDetail.getType() != sportCode) {
             throw invalid("경기 상세 종목 정보가 일치하지 않습니다.");
         }
-        SportDetail merged = switch (sportCode) {
-            case FOOTBALL -> MatchDetailService.mergeFootballDetail(currentDetail.getSportDetail(), snapshot.sportDetail());
-            case BASEBALL -> MatchDetailService.mergeSnapshotBaseballDetail(
-                    currentDetail.getSportDetail(), snapshot.sportDetail());
-        };
-        detailRepository.updateSnapshotDetail(currentDetail, snapshot.sportDetail(), merged);
-
-        if (validScore(snapshot.homeScore())) {
-            match.updateHomeScore(snapshot.homeScore());
+        MatchStatus status = request.status();
+        if (status == MatchStatus.ENDED || status == MatchStatus.IN_PLAY) {
+            if (sportCode == SportCode.FOOTBALL) {
+                applyFootball(match, currentDetail, snapshot);
+            } else {
+                var before = MatchDetailService.resolveBaseballDetail(currentDetail.getSportDetail());
+                var incoming = MatchDetailService.resolveBaseballDetail(snapshot.sportDetail());
+                var merged = BaseballMatchState.applyInnings(before, incoming.getInningScores(),
+                        status == MatchStatus.ENDED, true);
+                detailRepository.updateSnapshotDetail(currentDetail, incoming, merged);
+                BaseballMatchState.applyCalculatedScore(match, merged);
+            }
         }
-        if (validScore(snapshot.awayScore())) {
-            match.updateAwayScore(snapshot.awayScore());
-        }
-        match.updateStatus(request.status());
+        match.updateStatus(status);
         return new EventViewSnapshotApplyResponse(matchId, request.eventId(), request.snapshotId(), "applied", null);
+    }
+
+    private void applyFootball(Match match, MatchDetailDocument current, MatchDetailSyncSnapshot snapshot) {
+        FootballDetail before = MatchDetailService.resolveFootballDetail(current.getSportDetail());
+        FootballDetail merged = MatchDetailService.mergeFootballDetail(before, snapshot.sportDetail());
+        FootballDetail next = FootballViewResultPolicy.apply(before, merged, snapshot);
+        detailRepository.updateSnapshotDetail(current, snapshot.sportDetail(), next);
+        var result = next.getResultRecord();
+        if (snapshot.status() == MatchStatus.ENDED) {
+            if (result.total() != null) {
+                var total = result.total().score();
+                match.updateHomeScore(total.home());
+                match.updateAwayScore(total.away());
+            }
+        } else if (FootballViewResultPolicy.canApplyLiveScore(next, snapshot)) {
+            if (snapshot.homeScore() != null) {
+                match.updateHomeScore(snapshot.homeScore());
+            }
+            if (snapshot.awayScore() != null) {
+                match.updateAwayScore(snapshot.awayScore());
+            }
+        }
     }
 
     private SportCode validateSportAndLeague(Match match, JsonNode result) {
@@ -118,18 +142,14 @@ public class AdminEventViewSnapshotService {
                 if (events != null && events.stream().anyMatch(Objects::isNull)) {
                     throw invalid("events 배열에 null 항목이 있습니다.");
                 }
-                yield BetsViewSnapshotMapper.football(matchId, sportCode, result, null,
+                yield AutomaticBetsViewSnapshotMapper.football(matchId, result, null,
                         footballNormalizer.normalizeCaptured(result, request.capturedAt()));
             }
             case BASEBALL -> {
                 var result = readView(event, BetsBaseballViewResponse.ViewResult.class);
-                yield BetsViewSnapshotMapper.baseball(matchId, sportCode, result, null, baseballNormalizer.normalize(result));
+                yield AutomaticBetsViewSnapshotMapper.baseball(matchId, result, null, baseballNormalizer.normalize(result));
             }
         };
-    }
-
-    private static boolean validScore(Integer score) {
-        return score != null && score >= 0;
     }
 
     private void validateTeams(Match match, MatchDetailSyncSnapshot snapshot) {

@@ -2,6 +2,8 @@ package com.scorenow.scorenow_api.domain.match.document.sportdetail.baseball;
 
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.SportDetail;
 import com.scorenow.scorenow_api.domain.sport.model.SportCode;
+import java.util.Objects;
+
 import lombok.Builder;
 import lombok.Getter;
 import org.springframework.data.annotation.TypeAlias;
@@ -25,6 +27,15 @@ public class BaseballDetail implements SportDetail {
 
     /* 이닝별 점수 */
     private BaseballInningScores inningScores;
+
+    // null인 과거 기록과 이닝이 비어 있어 총점을 확정하지 못한 새 기록을 구분한다.
+    private CalculatedScore calculatedScore;
+
+    public record CalculatedScore(Integer home, Integer away) {
+        public boolean matches(Integer homeScore, Integer awayScore) {
+            return Objects.equals(home, homeScore) && Objects.equals(away, awayScore);
+        }
+    }
 
     /* 주자, 투수정보, 볼/아웃 카운트, HEB 정보 제공 ON OFF */
     private boolean detailedBroadcastEnabled;

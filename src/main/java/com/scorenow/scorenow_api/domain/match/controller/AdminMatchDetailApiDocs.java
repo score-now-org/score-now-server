@@ -27,7 +27,10 @@ public interface AdminMatchDetailApiDocs {
     @Operation(summary = "경기 상태 수정")
     ApiResponse<Void> updateStatus(Long matchId, MatchStatusUpdateRequest request);
 
-    @Operation(summary = "일반 점수 수정")
+    @Operation(summary = "축구 총점 수정", description = """
+            종료된 경기에서는 표시 점수와 같은 값도 최종 총점으로 확정합니다.
+            연장전 득점은 총점에 포함하고 승부차기 점수는 별도로 입력합니다.
+            """)
     ApiResponse<Void> updateScore(Long matchId, MatchScoreUpdateRequest request);
 
     @Operation(summary = "축구 추가시간 전체 수정")

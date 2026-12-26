@@ -83,7 +83,7 @@ class BaseballAdminMatchDetailServiceTest {
 
     @Test
     void 경기가_없으면_이닝_수정을_거절한다() {
-        given(matchRepository.findById(MATCH_ID)).willReturn(Optional.empty());
+        given(matchRepository.findByIdForUpdate(MATCH_ID)).willReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.updateCurrentHalfInning(MATCH_ID, BaseballHalfInning.FIRST_INNING_TOP))
                 .isInstanceOfSatisfying(BusinessException.class,
@@ -110,7 +110,7 @@ class BaseballAdminMatchDetailServiceTest {
 
     @Test
     void 경기가_없으면_스탯_수정을_거절한다() {
-        given(matchRepository.findById(MATCH_ID)).willReturn(Optional.empty());
+        given(matchRepository.findByIdForUpdate(MATCH_ID)).willReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.updateBaseballStats(MATCH_ID, new BaseballStats(0, 0, 0), new BaseballStats(0, 0, 0)))
                 .isInstanceOfSatisfying(BusinessException.class,
@@ -137,7 +137,7 @@ class BaseballAdminMatchDetailServiceTest {
 
     @Test
     void 경기가_없으면_카운트_수정을_거절한다() {
-        given(matchRepository.findById(MATCH_ID)).willReturn(Optional.empty());
+        given(matchRepository.findByIdForUpdate(MATCH_ID)).willReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.updateBaseballCount(MATCH_ID, BaseballCount.empty()))
                 .isInstanceOfSatisfying(BusinessException.class,
@@ -164,7 +164,7 @@ class BaseballAdminMatchDetailServiceTest {
 
     @Test
     void 경기가_없으면_베이스_수정을_거절한다() {
-        given(matchRepository.findById(MATCH_ID)).willReturn(Optional.empty());
+        given(matchRepository.findByIdForUpdate(MATCH_ID)).willReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.updateBaseStates(MATCH_ID, BaseballBaseStates.initialize()))
                 .isInstanceOfSatisfying(BusinessException.class,
@@ -191,7 +191,7 @@ class BaseballAdminMatchDetailServiceTest {
 
     @Test
     void 경기가_없으면_투수_수정을_거절한다() {
-        given(matchRepository.findById(MATCH_ID)).willReturn(Optional.empty());
+        given(matchRepository.findByIdForUpdate(MATCH_ID)).willReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.updatePitcher(MATCH_ID, "투수"))
                 .isInstanceOfSatisfying(BusinessException.class,
@@ -218,7 +218,7 @@ class BaseballAdminMatchDetailServiceTest {
 
     @Test
     void 경기가_없으면_타자_수정을_거절한다() {
-        given(matchRepository.findById(MATCH_ID)).willReturn(Optional.empty());
+        given(matchRepository.findByIdForUpdate(MATCH_ID)).willReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.updateBatter(MATCH_ID, "타자"))
                 .isInstanceOfSatisfying(BusinessException.class,
@@ -245,7 +245,7 @@ class BaseballAdminMatchDetailServiceTest {
 
     @Test
     void 경기가_없으면_상세_중계_설정_수정을_거절한다() {
-        given(matchRepository.findById(MATCH_ID)).willReturn(Optional.empty());
+        given(matchRepository.findByIdForUpdate(MATCH_ID)).willReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.updateDetailedBroadcastEnabled(MATCH_ID, true))
                 .isInstanceOfSatisfying(BusinessException.class,
@@ -300,13 +300,13 @@ class BaseballAdminMatchDetailServiceTest {
         assertThat(match.getHomeScore()).isEqualTo(1);
         assertThat(match.getAwayScore()).isEqualTo(2);
         then(eventPublisher).should().publishScoreChanged(MATCH_ID, 1, 2);
-        then(baseballMatchDetailRepository).should().updateInningScores(MATCH_ID, newScores);
+        then(matchDetailRepository).should().updateBaseballInningState(eq(currentDocument), any());
 
         ArgumentCaptor<MatchDetailDocument> newDocumentCaptor =
                 ArgumentCaptor.forClass(MatchDetailDocument.class);
         then(eventProcessorRegistry).should().process(eq(currentDocument), newDocumentCaptor.capture());
         BaseballDetail capturedDetail = (BaseballDetail) newDocumentCaptor.getValue().getSportDetail();
-        assertThat(capturedDetail.getInningScores()).isSameAs(newScores);
+        assertThat(capturedDetail.getInningScores().getScoresByHalfInning()).isEqualTo(newScores.getScoresByHalfInning());
     }
 
     @Test
@@ -328,14 +328,14 @@ class BaseballAdminMatchDetailServiceTest {
         service.updateInningScores(MATCH_ID, newScores);
 
         then(eventPublisher).should(never()).publishScoreChanged(any(), any(), any());
-        then(baseballMatchDetailRepository).should().updateInningScores(MATCH_ID, newScores);
+        then(matchDetailRepository).should().updateBaseballInningState(eq(currentDocument), any());
         then(eventProcessorRegistry).should().process(eq(currentDocument), any(MatchDetailDocument.class));
     }
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void 상세_중계_설정과_관계없이_양팀_스탯을_조회한다(boolean detailedBroadcastEnabled) {
-        givenBaseballMatch(3, 2).updateStatus(MatchStatus.IN_PLAY);
+        givenReadableBaseballMatch(3, 2);
         BaseballDetail storedDetail = BaseballDetail.builder()
                 .detailedBroadcastEnabled(detailedBroadcastEnabled)
                 .pitcher("현재 투수")
@@ -360,7 +360,7 @@ class BaseballAdminMatchDetailServiceTest {
 
     @Test
     void 상세_중계가_꺼져_있고_저장된_스탯이_없으면_미입력으로_조회한다() {
-        givenBaseballMatch(0, 0).updateStatus(MatchStatus.IN_PLAY);
+        givenReadableBaseballMatch(0, 0);
         given(matchDetailRepository.findById(MATCH_ID))
                 .willReturn(Optional.of(baseballDocument(BaseballDetail.empty())));
 
@@ -457,6 +457,13 @@ class BaseballAdminMatchDetailServiceTest {
         then(matchDetailRepository).should(never()).upsertMatchDetail(any());
     }
 
+    private void givenReadableBaseballMatch(int home, int away) {
+        Match match = Match.builder().id(MATCH_ID).sportId(SPORT_ID)
+                .homeScore(home).awayScore(away).statusCode(MatchStatus.IN_PLAY).build();
+        given(matchRepository.findById(MATCH_ID)).willReturn(Optional.of(match));
+        given(sportCodeResolver.resolveByInternalSportId(SPORT_ID)).willReturn(SportCode.BASEBALL);
+    }
+
     private Match givenBaseballMatch(Integer homeScore, Integer awayScore) {
         Match match = Match.builder()
                 .id(MATCH_ID)
@@ -464,7 +471,7 @@ class BaseballAdminMatchDetailServiceTest {
                 .homeScore(homeScore)
                 .awayScore(awayScore)
                 .build();
-        given(matchRepository.findById(MATCH_ID)).willReturn(Optional.of(match));
+        given(matchRepository.findByIdForUpdate(MATCH_ID)).willReturn(Optional.of(match));
         given(sportCodeResolver.resolveByInternalSportId(SPORT_ID)).willReturn(SportCode.BASEBALL);
         return match;
     }
@@ -480,7 +487,7 @@ class BaseballAdminMatchDetailServiceTest {
                 .id(MATCH_ID)
                 .sportId(SPORT_ID)
                 .build();
-        given(matchRepository.findById(MATCH_ID)).willReturn(Optional.of(match));
+        given(matchRepository.findByIdForUpdate(MATCH_ID)).willReturn(Optional.of(match));
         given(sportCodeResolver.resolveByInternalSportId(SPORT_ID)).willReturn(sportCode);
     }
 

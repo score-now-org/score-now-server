@@ -33,14 +33,15 @@ class MatchDetailSnapshotRepositoryTest {
             .build();
 
     @Test
-    void 기존_야구_문서의_이닝과_초말만_쓰기_요청에_포함한다() {
+    void 기존_야구_문서의_이닝과_초말과_계산_점수만_쓰기_요청에_포함한다() {
         when(mongo.updateFirst(any(Query.class), any(Update.class), eq(MatchDetailDocument.class)))
                 .thenAnswer(invocation -> {
                     Query query = invocation.getArgument(0);
                     Update update = invocation.getArgument(1);
                     assertThat(query.getQueryObject()).containsEntry("_id", 42L).containsEntry("type", SportCode.BASEBALL);
                     assertThat(update.getUpdateObject().get("$set", Document.class).keySet())
-                            .containsExactlyInAnyOrder("sportDetail.inningScores", "sportDetail.currentHalfInning", "updated_at");
+                            .containsExactlyInAnyOrder("sportDetail.inningScores", "sportDetail.currentHalfInning",
+                                    "sportDetail.calculatedScore", "updated_at");
                     return UpdateResult.acknowledged(1, 0L, null);
                 });
 
