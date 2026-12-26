@@ -101,7 +101,7 @@ public class AdminEventViewSnapshotService {
                 match.updateHomeScore(total.home());
                 match.updateAwayScore(total.away());
             }
-        } else if (!result.shootOutPlayed()) {
+        } else if (FootballViewResultPolicy.canApplyLiveScore(next, snapshot)) {
             if (snapshot.homeScore() != null) {
                 match.updateHomeScore(snapshot.homeScore());
             }

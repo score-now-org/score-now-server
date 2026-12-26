@@ -18,6 +18,7 @@ import com.scorenow.scorenow_api.domain.match.service.displaytext.football.Footb
 import com.scorenow.scorenow_api.domain.match.service.sportdetail.processor.SportDetailEventProcessorRegistry;
 import com.scorenow.scorenow_api.domain.match.service.statusdisplay.MatchStatusDisplayResolver;
 import com.scorenow.scorenow_api.domain.sport.model.SportCode;
+import com.scorenow.scorenow_api.domain.sport.service.SportCodeResolver;
 import com.scorenow.scorenow_api.global.exception.BusinessException;
 import com.scorenow.scorenow_api.global.exception.ErrorCode;
 import org.junit.jupiter.api.Test;
@@ -54,6 +55,8 @@ class FootballAdminMatchDetailServiceTest {
     @Mock
     private MatchRepository matchRepository;
     @Mock
+    private SportCodeResolver sportCodeResolver;
+    @Mock
     private MatchDetailRepository matchDetailRepository;
     @Mock
     private FootballMatchDetailRepository footballMatchDetailRepository;
@@ -72,6 +75,7 @@ class FootballAdminMatchDetailServiceTest {
     void 양팀_점수가_모두_변경되어도_점수와_이벤트를_갱신한다() {
         Match match = Match.builder()
                 .id(MATCH_ID)
+                .sportId(1L)
                 .homeScore(0)
                 .awayScore(0)
                 .build();
@@ -80,6 +84,7 @@ class FootballAdminMatchDetailServiceTest {
         ReflectionTestUtils.setField(request, "awayScore", 1);
         given(matchRepository.findByIdForUpdate(MATCH_ID)).willReturn(Optional.of(match));
 
+        given(sportCodeResolver.resolveByInternalSportId(1L)).willReturn(SportCode.FOOTBALL);
         service.updateMatchScore(MATCH_ID, request);
 
         assertThat(match.getHomeScore()).isEqualTo(2);
@@ -91,6 +96,7 @@ class FootballAdminMatchDetailServiceTest {
     void 같은_점수면_이벤트를_발행하지_않는다() {
         Match match = Match.builder()
                 .id(MATCH_ID)
+                .sportId(1L)
                 .homeScore(2)
                 .awayScore(1)
                 .build();
@@ -99,6 +105,7 @@ class FootballAdminMatchDetailServiceTest {
         ReflectionTestUtils.setField(request, "awayScore", 1);
         given(matchRepository.findByIdForUpdate(MATCH_ID)).willReturn(Optional.of(match));
 
+        given(sportCodeResolver.resolveByInternalSportId(1L)).willReturn(SportCode.FOOTBALL);
         service.updateMatchScore(MATCH_ID, request);
 
         then(eventPublisher).should(never()).publishScoreChanged(MATCH_ID, 2, 1);

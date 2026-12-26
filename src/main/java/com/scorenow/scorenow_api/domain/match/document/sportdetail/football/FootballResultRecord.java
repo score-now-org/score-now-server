@@ -12,8 +12,6 @@ public record FootballResultRecord(
         Total total,
         Score finalShootOut
 ) {
-    public enum Source { REGULATION_PERIOD, REGULATION_SUMMARY, EXTRA_TIME_PERIOD }
-
     public record Score(int home, int away) {
         public static Score of(Integer home, Integer away) {
             return home == null || away == null || home < 0 || away < 0 ? null : new Score(home, away);
@@ -36,16 +34,7 @@ public record FootballResultRecord(
         }
     }
 
-    public record Total(Score score, Source source) {
-        public static Total recordedScore(Score score) {
-            // 구버전에서도 읽을 수 있도록 외부의 구간이나 요약으로 확정하지 않은 총점은 출처를 비운다.
-            return new Total(score, null);
-        }
-
-        public boolean isRecordedScore() {
-            return source == null;
-        }
-    }
+    public record Total(Score score) {}
 
     public MatchResult resolveResult(Integer homeScore, Integer awayScore) {
         if (!ended || total == null || !total.score.matches(homeScore, awayScore)) {

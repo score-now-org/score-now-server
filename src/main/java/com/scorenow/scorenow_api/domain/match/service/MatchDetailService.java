@@ -113,8 +113,8 @@ public class MatchDetailService {
             FootballDetail previous = resolveFootballDetail(before);
             FootballDetail merged = mergeFootballDetail(previous, snapshot.sportDetail());
             FootballDetail next = FootballViewResultPolicy.apply(previous, merged, snapshot);
-            boolean shootOut = next.getResultRecord() != null && next.getResultRecord().shootOutPlayed();
-            scoreChanged = !shootOut && updateLiveScore(inplayMatch, snapshot.homeScore(), snapshot.awayScore());
+            scoreChanged = FootballViewResultPolicy.canApplyLiveScore(next, snapshot)
+                    && updateLiveScore(inplayMatch, snapshot.homeScore(), snapshot.awayScore());
             nextDocument = currentMatchDetailDocument.withSportDetail(next);
             matchDetailRepository.upsertMatchDetail(nextDocument);
         }
@@ -162,7 +162,13 @@ public class MatchDetailService {
         FootballDetail current = resolveFootballDetail(currentDocument.getSportDetail());
         boolean firstFinish = match.getStatusCode() != MatchStatus.ENDED;
         FootballDetail incoming = resolveFootballDetail(snapshot.sportDetail());
-        FootballDetail merged = FootballViewResultPolicy.apply(current,
+        FootballDetail previous = current;
+        if (!firstFinish && current.getResultRecord() == null && currentDocument.getSportDetail() != null) {
+            previous = current.toBuilder()
+                    .resultRecord(FootballMatchState.readFinal(current, match.getHomeScore(), match.getAwayScore()))
+                    .build();
+        }
+        FootballDetail merged = FootballViewResultPolicy.apply(previous,
                 firstFinish || currentDocument.getSportDetail() == null ? mergeFootballDetail(current, incoming) : current,
                 snapshot);
         FootballResultRecord next = merged.getResultRecord();

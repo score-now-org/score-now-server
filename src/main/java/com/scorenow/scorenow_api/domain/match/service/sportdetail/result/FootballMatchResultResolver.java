@@ -44,9 +44,7 @@ public class FootballMatchResultResolver implements MatchResultResolver {
         if (result.extraTimePlayed()) {
             return FootballFinishType.EXTRA_TIME;
         }
-        return result.regulationEnded() || result.total().source() == FootballResultRecord.Source.REGULATION_PERIOD
-                || result.total().source() == FootballResultRecord.Source.REGULATION_SUMMARY
-                ? FootballFinishType.REGULATION : null;
+        return result.regulationEnded() ? FootballFinishType.REGULATION : null;
     }
 
     public static FootballShootOutScore resolveShootOutScore(Match match, MatchDetailDocument document) {

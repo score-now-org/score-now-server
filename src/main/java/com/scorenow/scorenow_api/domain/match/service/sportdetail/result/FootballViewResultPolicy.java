@@ -5,7 +5,6 @@ import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.Foot
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballResultRecord;
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballResultRecord.Score;
 import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballResultRecord.Total;
-import com.scorenow.scorenow_api.domain.match.document.sportdetail.football.FootballResultRecord.Source;
 import com.scorenow.scorenow_api.domain.match.dto.sync.FootballViewScores;
 import com.scorenow.scorenow_api.domain.match.dto.sync.MatchDetailSyncSnapshot;
 import com.scorenow.scorenow_api.domain.match.entity.MatchStatus;
@@ -14,6 +13,12 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 public final class FootballViewResultPolicy {
     private FootballViewResultPolicy() {}
+
+    public static boolean canApplyLiveScore(FootballDetail detail, MatchDetailSyncSnapshot snapshot) {
+        // 부분 저장으로 이전 종료 기록을 보존할 때도 이번 응답의 승부차기 여부를 확인한다.
+        FootballViewScores input = snapshot.footballViewScores();
+        return !FootballMatchState.hasShootOut(detail) && (input == null || !input.shootOutPlayed());
+    }
 
     public static FootballDetail apply(FootballDetail current, FootballDetail merged, MatchDetailSyncSnapshot snapshot) {
         FootballViewScores input = snapshot.footballViewScores();
@@ -51,21 +56,20 @@ public final class FootballViewResultPolicy {
             MatchDetailSyncSnapshot snapshot, boolean extraTimePlayed, boolean shootOutPlayed, boolean regulationEnded) {
         Total stored = previous == null ? null : previous.total();
         if (input.extraTime() != null) {
-            return new Total(input.extraTime(), Source.EXTRA_TIME_PERIOD);
+            return new Total(input.extraTime());
         }
         if (extraTimePlayed) {
-            return stored != null && (stored.source() == Source.EXTRA_TIME_PERIOD
-                    || stored.isRecordedScore() && previous.extraTimePlayed()) ? stored : null;
+            return previous != null && previous.extraTimePlayed() ? stored : null;
         }
         if (input.regulation() != null) {
-            return new Total(input.regulation(), Source.REGULATION_PERIOD);
+            return new Total(input.regulation());
         }
-        if (stored != null && stored.source() == Source.REGULATION_PERIOD) {
+        if (stored != null) {
             return stored;
         }
         if (regulationEnded && !shootOutPlayed && snapshot.homeScore() != null && snapshot.awayScore() != null) {
-            return new Total(new Score(snapshot.homeScore(), snapshot.awayScore()), Source.REGULATION_SUMMARY);
+            return new Total(new Score(snapshot.homeScore(), snapshot.awayScore()));
         }
-        return stored;
+        return null;
     }
 }

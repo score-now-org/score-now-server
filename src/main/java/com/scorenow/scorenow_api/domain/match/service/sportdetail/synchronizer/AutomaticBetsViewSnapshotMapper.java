@@ -20,8 +20,8 @@ public final class AutomaticBetsViewSnapshotMapper {
 
     public static MatchDetailSyncSnapshot football(
             Long matchId, BetsFootballViewResponse.ViewResult result, MatchDetailSyncStadium stadium, FootballDetail detail) {
-        return BetsViewSnapshotMapper.football(matchId, SportCode.FOOTBALL, result, stadium, detail)
-                .withViewScores(readFootballScores(result), null);
+        var normalized = BetsViewSnapshotMapper.football(matchId, SportCode.FOOTBALL, result, stadium, detail);
+        return normalized.withViewScores(readFootballScores(result, normalized.status()), null);
     }
 
     public static MatchDetailSyncSnapshot baseball(
@@ -39,17 +39,20 @@ public final class AutomaticBetsViewSnapshotMapper {
         return normalized.withViewScores(null, official);
     }
 
-    private static FootballViewScores readFootballScores(BetsFootballViewResponse.ViewResult result) {
+    private static FootballViewScores readFootballScores(BetsFootballViewResponse.ViewResult result, MatchStatus status) {
         Map<String, BetsFootballViewResponse.Score> scores = result.getScores() == null ? Map.of() : result.getScores();
         var timer = result.getTimer();
         Integer md = timer == null ? null : timer.getMd();
-        boolean regulationEnded = Integer.valueOf(1).equals(md) && Integer.valueOf(90).equals(timer.getTm())
+        Score regulation = readScore(scores.get("2"));
+        boolean regulationClockStopped = Integer.valueOf(1).equals(md) && Integer.valueOf(90).equals(timer.getTm())
                 && "0".equals(timer.getTt());
+        boolean regulationEnded = regulationClockStopped
+                || (regulation != null && status == MatchStatus.ENDED);
         boolean extraTimePlayed = Integer.valueOf(3).equals(md)
                 || (Integer.valueOf(2).equals(md) && (timer.isRunning() || (timer.getTm() != null && timer.getTm() > 90)))
                 || scores.get("3") != null;
         boolean shootOutPlayed = Integer.valueOf(4).equals(md) || scores.containsKey("4");
-        return new FootballViewScores(readScore(scores.get("2")), readScore(scores.get("3")), readScore(scores.get("4")),
+        return new FootballViewScores(regulation, readScore(scores.get("3")), readScore(scores.get("4")),
                 regulationEnded, extraTimePlayed, shootOutPlayed);
     }
 

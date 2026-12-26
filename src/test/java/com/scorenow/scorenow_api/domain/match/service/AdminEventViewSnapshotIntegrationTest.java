@@ -366,8 +366,7 @@ class AdminEventViewSnapshotIntegrationTest {
         });
         details.computeIfPresent(batchMatchId, (id, current) -> current.withSportDetail(
                 FootballMatchState.finish(FootballDetail.empty(), true, true, false,
-                        new FootballResultRecord.Total(new FootballResultRecord.Score(1, 1),
-                                FootballResultRecord.Source.EXTRA_TIME_PERIOD),
+                        new FootballResultRecord.Total(new FootballResultRecord.Score(1, 1)),
                         new FootballResultRecord.Score(3, 4))));
         MatchUpdateRequest handover = new MatchUpdateRequest();
         handover.setIsManual(true);
@@ -388,6 +387,29 @@ class AdminEventViewSnapshotIntegrationTest {
         assertThat(corrected.shootOutScore()).isNull();
         assertThat(((EndedStatusDisplayDetailResponse) corrected.statusDisplay().getDetail()).getResult())
                 .isEqualTo("DRAW");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void 축구_점수_API로_야구_총점을_바꿀_수_없다(boolean ended) throws Exception {
+        prepareBaseballMatch();
+        if (ended) {
+            setBaseballStatus("ENDED");
+        }
+        Match before = matches.findById(baseballMatchId).orElseThrow();
+        var detail = details.get(baseballMatchId);
+        clearInvocations(events);
+
+        mvc.perform(put(DETAIL + "/score", baseballMatchId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"homeScore\":7,\"awayScore\":4}"))
+                .andExpect(status().isBadRequest());
+
+        Match after = matches.findById(baseballMatchId).orElseThrow();
+        assertThat(after.getHomeScore()).isEqualTo(before.getHomeScore());
+        assertThat(after.getAwayScore()).isEqualTo(before.getAwayScore());
+        assertThat(details.get(baseballMatchId)).isSameAs(detail);
+        verifyNoInteractions(events);
     }
 
     @Test
@@ -664,6 +686,25 @@ class AdminEventViewSnapshotIntegrationTest {
         assertFootball(footballMatchId, MatchStatus.IN_PLAY, 0, 0);
         mvc.perform(get(DETAIL, footballMatchId))
                 .andExpect(jsonPath("$.data.footballDetail.phaseCode").doesNotExist());
+    }
+
+    @Test
+    void 종료_상세만_남은_경기에_승부차기_원문을_적용해도_총점을_보존한다() throws Exception {
+        // MySQL은 진행 중 0-0이고 MongoDB에만 정규시간 종료 기록이 남았다.
+        var record = new FootballResultRecord(false, false, true, true,
+                new FootballResultRecord.Total(new FootballResultRecord.Score(0, 0)), null);
+        details.computeIfPresent(footballMatchId, (id, document) ->
+                document.withSportDetail(FootballDetail.builder().resultRecord(record).build()));
+        ObjectNode event = footballEvent();
+        event.put("time_status", "1").put("ss", "3-4");
+        event.withObject("/timer").put("md", 4);
+        event.withObject("/scores").set("4", mapper.createObjectNode().put("home", 3).put("away", 4));
+
+        apply(footballMatchId, "1324", footballBatch, CAPTURED_AT)
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.outcome").value("applied"));
+        assertFootball(footballMatchId, MatchStatus.IN_PLAY, 0, 0);
+        assertThat(appQuery.getMatch(footballMatchId).shootOutScore().getAwayScore()).isEqualTo(4);
+        verifyNoInteractions(bets, events, sportEvents);
     }
 
     @Test

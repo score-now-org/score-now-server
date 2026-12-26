@@ -109,6 +109,7 @@ public class FootballAdminMatchDetailService {
     public void updateMatchScore(Long matchId, MatchScoreUpdateRequest request) {
 
         Match match = lockMatch(matchId);
+        validateFootballSport(match);
         Integer oldHome = match.getHomeScore();
         Integer oldAway = match.getAwayScore();
 
@@ -395,14 +396,15 @@ public class FootballAdminMatchDetailService {
     }
 
     private void validateFootballMatch(Match match, MatchDetailDocument currentMatchDetailDocument) {
-        // 경기 종목 사전 검증
-        SportCode sportCode = sportCodeResolver.resolveByInternalSportId(match.getSportId());
-        if (sportCode != SportCode.FOOTBALL) {
+        validateFootballSport(match);
+        if (currentMatchDetailDocument.getType() != SportCode.FOOTBALL) {
             throw new BusinessException(ErrorCode.INVALID_PARAMETER, "축구 경기 상세 정보 수정 요청이 아닙니다.");
         }
+    }
 
-        // 축구 경기 검증
-        if (currentMatchDetailDocument.getType() != SportCode.FOOTBALL) {
+    private void validateFootballSport(Match match) {
+        SportCode sportCode = sportCodeResolver.resolveByInternalSportId(match.getSportId());
+        if (sportCode != SportCode.FOOTBALL) {
             throw new BusinessException(ErrorCode.INVALID_PARAMETER, "축구 경기 상세 정보 수정 요청이 아닙니다.");
         }
     }

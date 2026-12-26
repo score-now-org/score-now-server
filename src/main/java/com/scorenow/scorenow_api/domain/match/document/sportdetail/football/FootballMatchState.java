@@ -110,6 +110,6 @@ public final class FootballMatchState {
 
     private static Total administratorTotal(Integer home, Integer away) {
         Score score = Score.of(home, away);
-        return score == null ? null : Total.recordedScore(score);
+        return score == null ? null : new Total(score);
     }
 }
